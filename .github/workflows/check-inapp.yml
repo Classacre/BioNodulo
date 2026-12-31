@@ -1,0 +1,34 @@
+name: packaged-check-inapp-update
+on:
+  push:
+    branches: ["test/inapp"]
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - continue-on-error: true
+        timeout-minutes: 38
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"; $D = "$env:APPDATA\com.bionodulo.desktop"; $X = "$env:ProgramFiles\BioNodulo\bionodulo-desktop.exe"
+          gh release download desktop-v0.2.0-alpha.1 --repo $env:GITHUB_REPOSITORY --pattern "*x64-setup.exe" --dir old; npm install --no-save --prefix check playwright-core@1 2>&1 | Select-Object -Last 1
+          function Runs { $u = (Get-Content "$D\backend.json" | ConvertFrom-Json).url; $h = Invoke-RestMethod "$u/api/history"; "RUNS STORED: " + @($h.history + $h.runs | Where-Object { $_ }).Count }
+          function Version { (Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'BioNodulo').DisplayVersion }
+          function Leave { Get-Process bionodulo-desktop -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow() }; for ($i = 0; $i -lt 40 -and (Get-Process bionodulo-desktop -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }; "CLOSED after $i s" }
+          $p = Start-Process -PassThru (Get-Item old\*.exe) -ArgumentList '/S'; "OLD INSTALLER ENDED: $($p.WaitForExit(240000)), INSTALLED $(Version)"; Start-Process $X; Start-Sleep 8
+          ./check/ui.ps1 -Shots "$pwd\shots" -Prefix old | Select-Object -Last 2
+          $env:WANT = "0.2.0-alpha.1"; node check/talk.mjs $D 60; "OLD VERSION: TALK ended with $LASTEXITCODE"; Runs; Leave; Start-Sleep 3
+          Start-Process $X; Start-Sleep 10; ./check/update.ps1 -Shots "$pwd\shots" -To "0.2.0-alpha.3"; "UPDATE ended with $LASTEXITCODE, INSTALLED $(Version)"
+          $env:WANT = "0.2.0-alpha.3"; node check/talk.mjs $D 240; "NEW VERSION: TALK ended with $LASTEXITCODE"; Runs; node check/a3.mjs $D shots; Leave
+          Get-ChildItem "$env:LOCALAPPDATA\com.bionodulo.desktop\logs", "$D\logs" -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName -Tail 30 }; exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shot-inapp, path: shots, if-no-files-found: ignore }
