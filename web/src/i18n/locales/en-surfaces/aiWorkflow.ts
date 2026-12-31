@@ -37,7 +37,6 @@ export default addSurfaceStrings({
     input: {
       attachFileTitle: 'Attach a file, or paste an image',
       placeholder: 'Ask about workflows...',
-      hostPlaceholder: 'Ask your host AI about this workflow...',
       send: 'Send',
       tooManyFiles: 'Attach at most {{count}} files to one message.',
       messageTooLong: 'This message is too long to send. The limit is {{limit}} characters.',

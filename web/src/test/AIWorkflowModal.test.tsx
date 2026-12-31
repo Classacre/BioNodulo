@@ -28,8 +28,6 @@ import './helpers/commands';
 // only ends a case that will never see it.
 const APPEARS_MS = 30_000;
 
-const runtimeMock = vi.hoisted(() => ({ current: undefined as unknown }));
-vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => runtimeMock.current }));
 
 vi.mock('../api/client', () => {
   class ApiError extends Error {
@@ -98,7 +96,6 @@ function privateSessions(marker: string) {
 
 describe('AIWorkflowModal i18n', () => {
   beforeEach(() => {
-    runtimeMock.current = undefined;
     loggingMock.logError.mockReset();
     Element.prototype.scrollIntoView = vi.fn();
     vi.mocked(streamAIChat).mockClear();
@@ -107,7 +104,6 @@ describe('AIWorkflowModal i18n', () => {
   });
 
   afterEach(() => {
-    runtimeMock.current = undefined;
   });
 
   it('preserves the drafts and attachments of an assistant that is out of sight and disables hidden popout Escape', async () => {
@@ -405,21 +401,6 @@ describe('AIWorkflowModal i18n', () => {
     expect(localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-b')).not.toContain('STALE_PRIVATE');
   });
 
-  it('keeps MCP host instances transient and isolated from local/cloud histories', async () => {
-    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
-    localStorage.setItem('bionodulo-ai-sessions', JSON.stringify(privateSessions('LOCAL_PRIVATE')));
-    const store = createStore(); store.set(cloudConfigAtom, cloudConfig('team-a'));
-    runtimeMock.current = { sendMessage: vi.fn().mockResolvedValue(undefined) };
-    const view = render(<Provider store={store}><AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} /></Provider>);
-    expect(screen.queryByText('LOCAL_PRIVATE')).not.toBeInTheDocument();
-    fireEvent.change(screen.getByPlaceholderText('Ask your host AI about this workflow...'), { target: { value: 'FIRST_HOST_DRAFT' } });
-    runtimeMock.current = { sendMessage: vi.fn().mockResolvedValue(undefined) };
-    view.rerender(<Provider store={store}><AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} /></Provider>);
-    expect(screen.queryByDisplayValue('FIRST_HOST_DRAFT')).not.toBeInTheDocument();
-    expect((localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-a') !== null)).toBe(false);
-    expect(JSON.parse(localStorage.getItem('bionodulo-ai-sessions')!)[0].name).toBe('LOCAL_PRIVATE');
-  });
-
   it('clears transient guest proposals and attachments across workflows even when the invite object is reused', async () => {
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     const store = createStore(); store.set(cloudConfigAtom, cloudConfig('team-a'));
@@ -627,32 +608,6 @@ describe('AIWorkflowModal i18n', () => {
     expect(screen.getByText('1 mensaje')).toBeInTheDocument();
     expect(screen.getByTitle('Cambiar nombre')).toBeInTheDocument();
     expect(screen.getByTitle('Eliminar')).toBeInTheDocument();
-  });
-
-  it('sends MCP prompts with workflow context to host chat and skips private AI endpoints', async () => {
-    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
-    const sendMessage = vi.fn().mockResolvedValue(undefined);
-    runtimeMock.current = { sendMessage };
-    const current = workflow({ name: 'Cloud draft' });
-    render(<AIWorkflowModal workflow={current} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
-    expect(screen.getByText('Send a prompt to your MCP host. Replies appear in the host chat.')).toBeInTheDocument();
-    expect(screen.queryByTitle('Attach a file, or paste an image')).not.toBeInTheDocument();
-    fireEvent.change(screen.getByPlaceholderText('Ask your host AI about this workflow...'), { target: { value: 'Review this workflow' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await screen.findByText('Sent to host AI. Continue in the host chat.');
-    expect(sendMessage).toHaveBeenCalledWith('Review this workflow', current);
-    expect(streamAIChat).not.toHaveBeenCalled();
-    expect(apiGet).not.toHaveBeenCalled();
-  });
-
-  it('shows an MCP host send failure in the existing assistant drawer', async () => {
-    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
-    runtimeMock.current = { sendMessage: vi.fn().mockRejectedValue(new Error('Host disconnected')) };
-    render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
-    fireEvent.change(screen.getByPlaceholderText('Ask your host AI about this workflow...'), { target: { value: 'Review this workflow' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Host disconnected');
-    expect(streamAIChat).not.toHaveBeenCalled();
   });
 
   it('lists the sessions in a menu: arrow keys reach its rows, Escape closes it, and a rename is asked for in a dialog', async () => {

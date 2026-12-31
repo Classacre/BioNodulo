@@ -12,7 +12,6 @@ import { browserStorageKey, resolveBrowserStorageScope } from '../utils/browserS
 // Whoever writes to the hosted model reads first where the message goes.
 
 const page = vi.hoisted(() => ({
-  runtime: undefined as unknown,
   openExternal: vi.fn(),
   /** What the settings store says: whether it is the backend's copy, and its values. */
   known: true,
@@ -20,7 +19,6 @@ const page = vi.hoisted(() => ({
   settings: {} as Record<string, string>,
 }));
 
-vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => page.runtime }));
 vi.mock('../api/aiChat', () => ({ streamAIChat: vi.fn(async () => undefined) }));
 vi.mock('../api/client', async importOriginal => ({
   ...await importOriginal<typeof import('../api/client')>(),
@@ -58,7 +56,7 @@ const field = () => screen.getByPlaceholderText(/Ask about workflows|Pregunta so
 
 beforeEach(async () => {
   localStorage.clear();
-  Object.assign(page, { runtime: undefined, known: true, editorMode: false, settings: {} });
+  Object.assign(page, { known: true, editorMode: false, settings: {} });
   page.openExternal.mockReset();
   vi.mocked(streamAIChat).mockClear();
   Element.prototype.scrollIntoView = vi.fn();
@@ -179,13 +177,5 @@ describe('when the note may be left out', () => {
     page.editorMode = true;
     open();
     expect(note()).toHaveTextContent(/^This assistant sends/);
-  });
-
-  it('an MCP host answers with its own AI, so it has none', () => {
-    page.runtime = { sendMessage: vi.fn() };
-    cloudEditor();
-    open();
-    expect(screen.getByPlaceholderText('Ask your host AI about this workflow...')).toBeInTheDocument();
-    expect(note()).toBeNull();
   });
 });

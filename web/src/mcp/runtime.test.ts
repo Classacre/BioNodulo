@@ -17,7 +17,7 @@ function fixture(review: ConfirmPaidRun = vi.fn(async () => true)) {
     return { status: 200, content_type: 'application/json', body };
   });
   const host = { connect: vi.fn(async () => {}), tool, onOpen: vi.fn(() => () => {}),
-    context: vi.fn(async () => {}), message: vi.fn(async () => {}), openLink: vi.fn(async () => {}),
+    context: vi.fn(async () => {}), openLink: vi.fn(async () => {}),
   } as unknown as WorkbenchHost;
   // The revision each open tab is based on, as the editor's document store holds it.
   const tabs = new Map<string, string>();
@@ -214,13 +214,5 @@ describe('Full cloud app MCP transport', () => {
     await runtime.selectTeam('another');
     release({ status: 200, body: { success: true, data: row }, content_type: 'application/json' });
     await expect(pending).rejects.toThrow('destination changed');
-  });
-  it('sends redacted workflow context to the host and propagates message failures', async () => {
-    const { runtime, host } = fixture();
-    await runtime.sendMessage('Help me', { nodes: [{ params: { apiKey: 'secret', url: 'https://user:password@example.test/a?token=secret' } }], edges: [] } as never);
-    const context = JSON.stringify(vi.mocked(host.context).mock.calls);
-    expect(context).not.toContain('password'); expect(context).not.toContain('token=secret');
-    vi.mocked(host.message).mockRejectedValueOnce(new Error('Host refused'));
-    await expect(runtime.sendMessage('Retry')).rejects.toThrow('Host refused');
   });
 });

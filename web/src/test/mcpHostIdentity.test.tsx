@@ -46,7 +46,7 @@ function hostWith(answer: (team: string) => RecordValue = team => account(team))
   });
   const host = {
     connect: vi.fn(async () => {}), tool, onOpen: vi.fn(() => () => {}),
-    context: vi.fn(async () => {}), message: vi.fn(async () => {}), openLink: vi.fn(async () => {}),
+    context: vi.fn(async () => {}), openLink: vi.fn(async () => {}),
   } as unknown as WorkbenchHost;
   return { host, tool, answerLate: () => late.resolve() };
 }

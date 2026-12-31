@@ -679,7 +679,6 @@ const es = {
     input: {
       attachFileTitle: 'Adjuntar un archivo o pegar una imagen',
       placeholder: 'Pregunta sobre flujos...',
-      hostPlaceholder: 'Pregunta a la IA de tu host sobre este flujo...',
       send: 'Enviar',
       tooManyFiles: 'Adjunta como máximo {{count}} archivos a un mensaje.',
       messageTooLong: 'Este mensaje es demasiado largo para enviarlo. El límite es de {{limit}} caracteres.',

@@ -46,10 +46,6 @@ export function createWorkbenchHost(): WorkbenchHost {
         listeners.delete(listener);
       };
     },
-    async message(text) {
-      const result = await app.sendMessage({ role: 'user', content: [{ type: 'text', text }] });
-      if (result.isError) throw new Error('The host could not send your message.');
-    },
     async context(value) {
       await app.updateModelContext({ structuredContent: value });
     },

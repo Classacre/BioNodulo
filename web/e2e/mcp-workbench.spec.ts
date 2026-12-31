@@ -359,16 +359,17 @@ test('full App export and structural import use the cloud editor adapter', async
   expect(f.unknown).toEqual([]);
 });
 
-test('full App assistant sends workflow context and text to the MCP host', async ({ page }) => {
+test('the chat is the assistant, so the editor inside it offers none', async ({ page }) => {
   const f = await fixture(page);
-  await f.app.getByRole('button', { name: /^AI Assistant/ }).click();
-  const prompt = f.app.getByPlaceholder('Ask your host AI about this workflow...');
-  await prompt.fill('Explain these normalization steps');
-  await f.app.locator('.ai-input-row').getByRole('button', { name: /Send/ }).click();
-  await expect.poll(() => f.protocol.some(item => item.method === 'ui/message')).toBe(true);
-  expect(f.protocol.some(item => item.method === 'ui/update-model-context')).toBe(true);
+  await expect(f.app.getByRole('button', { name: /^Run/ }).first()).toBeVisible();
+  await expect(f.app.getByRole('button', { name: /AI Assistant/ })).toHaveCount(0);
+  await f.app.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Control+Shift+A');
+  await expect(f.app.locator('.ai-input-row')).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  await f.app.getByRole('combobox').fill('assistant');
+  await expect(f.app.getByRole('option', { name: /AI Assistant/i })).toHaveCount(0);
   expect(f.requests.some(request => request.path.startsWith('/api/ai/'))).toBe(false);
-  expect(f.browserApi).toEqual([]);
   expect(f.unknown).toEqual([]);
 });
 

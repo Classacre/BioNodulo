@@ -13,7 +13,6 @@ export interface WorkbenchHost {
   connect(): Promise<void>;
   tool<T = RecordValue>(name: string, args?: RecordValue): Promise<T>;
   onOpen(listener: (context: OpenContext) => void): () => void;
-  message(text: string): Promise<void>;
   context(value: RecordValue): Promise<void>;
   openLink(url: string): Promise<void>;
   canFullscreen?(): boolean;
