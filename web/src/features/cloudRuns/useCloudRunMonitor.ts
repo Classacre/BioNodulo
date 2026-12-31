@@ -3,16 +3,16 @@
 // log (features/runs/pollCloudRun.ts, loaded with the first run that is
 // followed). This slice decides which runs are followed for the open account
 // and team: the runs this session submitted, the team's recent runs restored
-// after a reload, the newest finished run of the open workflow (for its
-// outputs), and the run of a submission whose answer was lost, which is
-// cancelled instead when the person has pressed Stop since. Everything it
-// follows is dropped when the account or team changes.
+// after a reload, the runs started elsewhere since, the newest finished run of
+// the open workflow (for its outputs), and the run of a submission whose answer
+// was lost, which is cancelled instead when the person has pressed Stop since.
+// Everything it follows is dropped when the account or team changes.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { getDefaultStore, useSetAtom } from 'jotai';
 import type { TFunction } from 'i18next';
 import type { RunSummary } from '@bionodulo/contract';
-import { listCloudRunSummaries } from '../../api/website';
+import { cloudWorkflowRevision, getCloudWorkflow, listCloudRunSummaries } from '../../api/website';
 import type { CloudInviteSession } from '../../auth/inviteSession';
 import { useCloudScopeReset } from '../../hooks/cloud/useCloudLogStorage';
 import { getMcpRuntime } from '../../mcp/runtime';
@@ -54,8 +54,23 @@ export interface CloudRunMonitor {
    * the run is added to the list.
    */
   rememberSource: (runId: string, workflow: Workflow) => void;
-  /** The graphs remembered by rememberSource, keyed by run id. */
+  /** The graphs remembered by rememberSource and learnSource, keyed by run id. */
   canvasSources: ReadonlyMap<string, string>;
+  /**
+   * Finds the graph of a run this session did not submit: the saved workflow,
+   * unless it was saved again after the run began. Without it the canvas shows
+   * nothing of the run until its results are there. For the hosted editor,
+   * whose tabs are the saved workflows.
+   */
+  learnSource: (run: SubmittedRun) => void;
+  /**
+   * The team's recent runs this window does not know yet and did not submit
+   * itself; null when that cannot be told now (a submission's answer was lost,
+   * and its own readings decide which run is its).
+   */
+  startedElsewhere: () => Promise<RunSummary[] | null>;
+  /** Lists these runs and follows them until they end; one that has ended is read once more. */
+  follow: (runs: RunSummary[]) => void;
   /**
    * A cloud submission failed. When its answer was lost (`lostWorkflowId`, the
    * cloud workflow it submitted), the run it may have started is looked for in
@@ -70,6 +85,8 @@ export interface CloudRunMonitor {
    */
   reconcileSubmission: (lostWorkflowId?: string, documentId?: string, press?: LostPress) => void;
 }
+
+type SubmittedRun = Pick<RunSummary, 'id' | 'workflowId' | 'createdAt'>;
 
 /** A submission whose run is still looked for. */
 interface LookedFor extends LostSubmission {
@@ -119,8 +136,9 @@ export function useCloudRunMonitor({
   const setCloudNodeOutputs = useSetAtom(cloudNodeOutputsAtom);
 
   const pollers = useRef(new Map<string, () => void>());
-  // Graph evidence is held only for runs this session submitted. Restored run
-  // metadata has a name and a plan, but cannot prove the parameters it ran with.
+  // Restored run metadata has a name and a plan, but not the graph it ran: that
+  // is known for the runs this session submitted, and for one whose saved
+  // workflow has not changed since (learnSource).
   const canvasSources = useRef(new Map<string, string>());
   const reconcileTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   // Which round of readings is the current one: ending the timers does not end a reading that is already out.
@@ -185,6 +203,20 @@ export function useCloudRunMonitor({
     canvasSources.current.set(runId, cloudRunWorkflowKey(workflow));
   }, []);
 
+  const learnSource = useCallback(({ id, workflowId, createdAt }: SubmittedRun) => {
+    if (!editorMode || !workflowId || !createdAt || canvasSources.current.has(id)) return;
+    const startedIn = generation.current;
+    void getCloudWorkflow(workflowId).then(workflow => {
+      // Saved again since the run was created: that graph is gone. The website
+      // goes on with an ended run by the same rule.
+      const unchanged = Date.parse(cloudWorkflowRevision(workflow) ?? '') <= Date.parse(createdAt);
+      if (!unchanged || startedIn !== generation.current || canvasSources.current.has(id)) return;
+      rememberSource(id, workflow);
+      // The canvas looks for its run again when the list changes.
+      if (getRuns().some(run => run.run_id === id)) updateRun(id, {});
+    }).catch(error => logError('cloud.runs.source', error));
+  }, [editorMode, rememberSource]);
+
   // The hosted editor shows the outputs of the open workflow's cloud runs on
   // its nodes. They are republished from a store subscription, so a run update
   // renders only their readers, not the shell.
@@ -239,9 +271,23 @@ export function useCloudRunMonitor({
         poll(summary.id, {
           workflow_id: restored.workflow_id, workflow_name: restored.workflow_name, start_time: restored.start_time,
         });
+        learnSource(summary);
       }
     }
-  }, [poll, editorMode]);
+  }, [poll, editorMode, learnSource]);
+
+  const startedElsewhere = useCallback(async () => {
+    const summaries = await listCloudRunSummaries();
+    if (lostPresses.current.length > 0) return null;
+    // The answer to this window's own submission may come after this list.
+    for (const { workflowId } of summaries) await cloudRunOnItsWay(workflowId ?? undefined);
+    const known = new Set(getRuns().map(run => run.run_id));
+    return summaries.filter(summary => !known.has(summary.id));
+  }, []);
+
+  const follow = useCallback((runs: RunSummary[]) => {
+    registerSummaries(runs, new Map(runs.map(run => [run.id, undefined])));
+  }, [registerSummaries]);
 
   // A stopped run is found, and its end or a refusal tells the rest: the message
   // that it may still start goes, unless another stopped run is looked for.
@@ -359,7 +405,9 @@ export function useCloudRunMonitor({
 
   // After a reload the hosted editor lists the team's recent cloud runs and
   // follows the unfinished ones. A run a teammate started is listed, not made
-  // this person's; an unfinished one they started is theirs again.
+  // this person's; an unfinished one they started is theirs again. Back in the
+  // window, a person finds the runs that were started elsewhere meanwhile (by
+  // an AI app connected to their account, on another device) the same way.
   useEffect(() => {
     if (getMcpRuntime() || !editorMode || !teamMember) return;
     const scope = `${userId}:${teamId}`;
@@ -367,15 +415,31 @@ export function useCloudRunMonitor({
       setRuns(previous => previous.filter(run => run.options?.cloud !== true));
     }
     restoredScope.current = scope;
-    let cancelled = false;
-    void listCloudRunSummaries().then(summaries => {
-      if (cancelled) return;
-      registerSummaries(summaries);
-    }).catch(error => { if (!cancelled) logError('cloud.runs.restore', error); });
-    return () => { cancelled = true; };
-  }, [editorMode, teamMember, userId, teamId, registerSummaries]);
+    let cancelled = false, reading = false, restored = false;
+    const read = async () => {
+      if (reading) return;
+      reading = true;
+      try {
+        const summaries = restored ? await startedElsewhere() : await listCloudRunSummaries();
+        if (cancelled || !summaries) return;
+        registerSummaries(summaries);
+        restored = true;
+      } catch (error) {
+        if (!cancelled) logError('cloud.runs.restore', error);
+      } finally {
+        reading = false;
+      }
+    };
+    const onReturn = () => { if (!document.hidden) void read(); };
+    void read();
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [editorMode, teamMember, userId, teamId, registerSummaries, startedElsewhere]);
 
   return useMemo(() => ({
-    poll, rememberSource, canvasSources: canvasSources.current, reconcileSubmission,
-  }), [poll, rememberSource, reconcileSubmission]);
+    poll, rememberSource, canvasSources: canvasSources.current, learnSource, startedElsewhere, follow, reconcileSubmission,
+  }), [poll, rememberSource, learnSource, startedElsewhere, follow, reconcileSubmission]);
 }

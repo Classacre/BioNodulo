@@ -15,8 +15,9 @@ import { toast } from '../../state/notifications';
 import { addRun } from '../../state/runs';
 import type { Workflow } from '../../types';
 import { mapCloudRunStatus } from '../../utils/cloudRunStatus';
-import type { CloudRunPollContext } from '../runs/pollCloudRun';
+import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
 import { setRunsDrawerOpen } from '../layout/layoutActions';
+import { useConversationRuns } from './useConversationRuns';
 
 /** A cloud run the host asked to see. Each ask is an object of its own, also when it names the same run again. */
 interface HostRunRequest {
@@ -30,8 +31,9 @@ export interface McpHostBridgeInput {
   cloudRestored: boolean;
   /** Tabs with a cloud save on its way; a team switch waits until there are none. */
   cloudSaveStates: Record<string, unknown>;
+  teamId: string | undefined;
   openCloudWorkflow: (id: string) => Promise<boolean>;
-  pollCloudRun: (runId: string, context?: CloudRunPollContext) => void;
+  cloudRuns: Pick<CloudRunMonitor, 'poll' | 'learnSource' | 'startedElsewhere' | 'follow'>;
   t: TFunction;
 }
 
@@ -41,9 +43,10 @@ export interface McpHostBridge {
 }
 
 export function useMcpHostBridge({
-  activeWorkflow, cloudRestored, cloudSaveStates, openCloudWorkflow, pollCloudRun, t,
+  activeWorkflow, cloudRestored, cloudSaveStates, teamId, openCloudWorkflow, cloudRuns, t,
 }: McpHostBridgeInput): McpHostBridge {
   const mcp = getMcpRuntime();
+  useConversationRuns({ activeWorkflow, cloudRestored, teamId, openCloudWorkflow, cloudRuns, t });
   const setCloudRuntimeConfig = useSetAtom(cloudConfigAtom);
   const setRequestedWorkflowId = useSetAtom(requestedWorkflowIdAtom);
   const [hostRun, setHostRun] = useState<HostRunRequest>();
@@ -124,9 +127,10 @@ export function useMcpHostBridge({
       });
       // The host asked to see this run, so it is shown whatever its state.
       setRunsDrawerOpen(true);
-      pollCloudRun(hostRun.id, { workflow_id: snapshot.workflowId || hostRun.workflowId, workflow_name: workflowName });
+      cloudRuns.poll(hostRun.id, { workflow_id: snapshot.workflowId || hostRun.workflowId, workflow_name: workflowName });
+      cloudRuns.learnSource(snapshot);
     });
-  }, [hostRun, activeWorkflowId, pollCloudRun, openCloudWorkflow, t]);
+  }, [hostRun, activeWorkflowId, cloudRuns, openCloudWorkflow, t]);
 
   const host = mcp?.host;
   const canFullscreen = Boolean(host?.canFullscreen?.() && host.fullscreen);

@@ -124,8 +124,8 @@ export default function App() {
 
   const cloudRuns = useCloudRunMonitor({ editorMode, cloudConfig, cloudInviteSession: invite, cloudLogsKey, activeWorkflow: workflow, t });
   const mcpHost = useMcpHostBridge({
-    activeWorkflow: workflow, cloudRestored: tabs.cloudRestored, cloudSaveStates: tabs.cloudSaveStates, openCloudWorkflow,
-    pollCloudRun: cloudRuns.poll, t,
+    activeWorkflow: workflow, cloudRestored: tabs.cloudRestored, cloudSaveStates: tabs.cloudSaveStates,
+    teamId: cloudConfig?.team?.id, openCloudWorkflow, cloudRuns, t,
   });
   // Node titles and types for the console and the Runs panel, from every node
   // of every open tab: rebuilt only when a name changes, not on every edit.

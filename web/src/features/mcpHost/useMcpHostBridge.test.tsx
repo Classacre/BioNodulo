@@ -31,8 +31,9 @@ function host() {
 
 function input(patch: Partial<McpHostBridgeInput> = {}): McpHostBridgeInput {
   return {
-    activeWorkflow: workflow('wf'), cloudRestored: true, cloudSaveStates: {},
-    openCloudWorkflow: vi.fn(async () => true), pollCloudRun: vi.fn(), t, ...patch,
+    activeWorkflow: workflow('wf'), cloudRestored: true, cloudSaveStates: {}, teamId: 'team',
+    openCloudWorkflow: vi.fn(async () => true), t, ...patch,
+    cloudRuns: { poll: vi.fn(), learnSource: vi.fn(), follow: vi.fn(), startedElsewhere: vi.fn(async () => []), ...patch.cloudRuns },
   };
 }
 
@@ -78,9 +79,11 @@ describe('a cloud run the MCP host asks to see', () => {
     const { rerender } = renderHook((current: McpHostBridgeInput) => useMcpHostBridge(current), { initialProps: props });
 
     await act(async () => { open({ workflow_id: 'wf', run_id: 'run' }); });
-    await vi.waitFor(() => expect(props.pollCloudRun).toHaveBeenCalledOnce());
-    expect(props.pollCloudRun).toHaveBeenCalledWith('run', { workflow_id: 'wf', workflow_name: 'Cloud graph' });
+    await vi.waitFor(() => expect(props.cloudRuns.poll).toHaveBeenCalledOnce());
+    expect(props.cloudRuns.poll).toHaveBeenCalledWith('run', { workflow_id: 'wf', workflow_name: 'Cloud graph' });
     expect(getRuns().map(run => [run.run_id, run.status, run.workflow_name])).toEqual([['run', 'running', 'Cloud graph']]);
+    // The canvas shows its steps once the graph it ran is known.
+    expect(props.cloudRuns.learnSource).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'run', workflowId: 'wf', createdAt: '2026-12-01T00:00:00Z' }));
     // Its steps are the monitor's to read: the run is asked for without its log.
     expect(website.getCloudRunForPolling).toHaveBeenCalledWith('run', expect.any(AbortSignal), 'none');
 
@@ -96,10 +99,10 @@ describe('a cloud run the MCP host asks to see', () => {
 
     await act(async () => { open({ run_id: 'run' }); });
     await vi.waitFor(() => expect(props.openCloudWorkflow).toHaveBeenCalledWith('theirs'));
-    expect(props.pollCloudRun).not.toHaveBeenCalled();
+    expect(props.cloudRuns.poll).not.toHaveBeenCalled();
 
     await act(async () => { rerender({ ...props, activeWorkflow: workflow('theirs') }); });
-    await vi.waitFor(() => expect(props.pollCloudRun).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(props.cloudRuns.poll).toHaveBeenCalledOnce());
     expect(website.getCloudRunForPolling).toHaveBeenCalledTimes(2);
   });
 

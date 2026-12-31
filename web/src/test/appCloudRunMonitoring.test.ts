@@ -17,12 +17,14 @@ import i18n from '../i18n';
 import { cloudAccountAtom, type CloudConfig } from '../state/appAtoms';
 import { flushLogs, logsAtom, setLogs } from '../state/logs';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
-import { getRuns, setRuns, updateRun } from '../state/runs';
+import { canvasRunAtom, canvasRunScopeAtom, getRuns, setRuns, updateRun } from '../state/runs';
 import type { Workflow } from '../types';
 import { CLOUD_RUN_POLL_VISIBLE_MS } from '../utils/pollingPolicy';
 
 const mocks = vi.hoisted(() => ({
   listCloudRunSummaries: vi.fn(),
+  getCloudWorkflow: vi.fn(),
+  cloudWorkflowRevision: vi.fn(),
   getCloudRunForPolling: vi.fn(),
   getRunEventPage: vi.fn(),
   call: vi.fn(),
@@ -31,6 +33,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../api/website', async importOriginal => ({
   ...await importOriginal<typeof import('../api/website')>(),
   listCloudRunSummaries: mocks.listCloudRunSummaries,
+  getCloudWorkflow: mocks.getCloudWorkflow,
+  cloudWorkflowRevision: mocks.cloudWorkflowRevision,
   getCloudRunForPolling: mocks.getCloudRunForPolling,
   getRunEventPage: mocks.getRunEventPage,
   call: mocks.call,
@@ -83,6 +87,8 @@ beforeEach(() => {
   vi.setSystemTime(now);
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   mocks.listCloudRunSummaries.mockReset().mockResolvedValue([]);
+  mocks.getCloudWorkflow.mockReset().mockImplementation(async (id: string) => ({ ...workflow, id }));
+  mocks.cloudWorkflowRevision.mockReset().mockReturnValue(new Date(now - 60_000).toISOString());
   mocks.getCloudRunForPolling.mockReset().mockImplementation(async (runId: string) => snapshot(runId));
   // The event log of a worker older than step events: the run is followed by its log text.
   mocks.getRunEventPage.mockReset().mockResolvedValue({ events: [] });
@@ -177,6 +183,85 @@ describe('restoring the team\'s cloud runs', () => {
     expect(polled()).toEqual(['mine']);
     expect(runFeedback.phaseOf('mine')).toBe('cancelled');
     expect(getRuns().some(run => run.run_id === 'mine')).toBe(false);
+    view.unmount();
+  });
+});
+
+describe('a run started elsewhere', () => {
+  const back = async (hidden: boolean) => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(0); });
+  };
+  const painted = (view: ReturnType<typeof monitor>) => {
+    store.set(canvasRunScopeAtom, { workflow, editorMode: true, cloudSources: view.result.current.canvasSources });
+    return store.get(canvasRunAtom)?.run_id;
+  };
+
+  it('is found when the person comes back to the window, and shown on the steps of its unchanged workflow', async () => {
+    mocks.listCloudRunSummaries.mockResolvedValue([summary('earlier', { status: 'completed' })]);
+    const view = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(painted(view)).toBeUndefined();
+
+    mocks.listCloudRunSummaries.mockResolvedValue([summary('from-chat', { mine: true }), summary('earlier', { status: 'completed' })]);
+    await back(true);
+    expect(mocks.listCloudRunSummaries).toHaveBeenCalledOnce();
+    await back(false);
+
+    expect(getRuns().map(run => run.run_id)).toEqual(['from-chat', 'earlier']);
+    expect(polled()).toContain('from-chat');
+    expect(isOwnRunId('from-chat')).toBe(true);
+    expect(painted(view)).toBe('from-chat');
+    view.unmount();
+  });
+
+  it('is not painted on a workflow that was saved after the run began, or that cannot be read', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mocks.cloudWorkflowRevision.mockReturnValue(new Date(now + 1).toISOString());
+    mocks.listCloudRunSummaries.mockResolvedValue([summary('older-graph')]);
+    const changed = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(getRuns().map(run => run.run_id)).toEqual(['older-graph']);
+    expect(painted(changed)).toBeUndefined();
+    changed.unmount();
+
+    setRuns([]);
+    mocks.getCloudWorkflow.mockRejectedValue(new Error('offline'));
+    const unread = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(getRuns().map(run => run.run_id)).toEqual(['older-graph']);
+    expect(painted(unread)).toBeUndefined();
+    unread.unmount();
+  });
+
+  it('cannot be told while the answer to a submission is lost, and then is none this window knows', async () => {
+    const view = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    act(() => view.result.current.reconcileSubmission('wf-cloud'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const listed = [summary('maybe-lost', { mine: true }), summary('known')];
+    mocks.listCloudRunSummaries.mockResolvedValue(listed);
+    await expect(view.result.current.startedElsewhere()).resolves.toBeNull();
+
+    view.unmount();
+    mocks.listCloudRunSummaries.mockResolvedValue([]);
+    const later = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    mocks.listCloudRunSummaries.mockResolvedValue(listed);
+    setRuns([{ run_id: 'known', status: 'running', workflow_name: 'Cloud QC', node_statuses: [], node_outputs: {},
+      execution_plan: [], previews: {}, artifacts: {}, options: { cloud: true } }]);
+    const found = await later.result.current.startedElsewhere();
+    expect(found?.map(run => run.id)).toEqual(['maybe-lost']);
+    later.unmount();
+  });
+
+  it('is read once more when it has ended by the time it is followed', async () => {
+    const view = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    act(() => view.result.current.follow([summary('ended', { status: 'failed', mine: true })]));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(polled()).toEqual(['ended']);
+    expect(painted(view)).toBe('ended');
     view.unmount();
   });
 });
