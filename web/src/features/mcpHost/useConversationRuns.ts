@@ -3,6 +3,8 @@
 // the editor so: it reads the team's recent runs and takes the person's new
 // ones. The steps of the open workflow then show the run; for another workflow
 // a notice leads there, and a canvas with nothing on it goes there by itself.
+// A run is followed only where its workflow is open: a conversation can hold
+// several of these editors, and they share the person's allowance of requests.
 // Runs that had ended before the editor opened are left alone.
 import { useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
@@ -32,6 +34,18 @@ export function useConversationRuns(input: ConversationRunsInput): void {
   const latest = useRef(input);
   latest.current = input;
   const { cloudRestored, teamId, cloudRuns } = input;
+  // Found, and not followed yet: their workflow has not been open since.
+  const waiting = useRef<RunSummary[]>([]);
+  const followHere = useRef(() => {});
+  followHere.current = () => {
+    const isHere = (run: RunSummary) => run.workflowId === latest.current.activeWorkflow.id;
+    const here = waiting.current.filter(isHere);
+    if (here.length === 0) return;
+    waiting.current = waiting.current.filter(run => !isHere(run));
+    latest.current.cloudRuns.follow(here);
+  };
+  const openId = input.activeWorkflow.id;
+  useEffect(() => { followHere.current(); }, [openId]);
 
   useEffect(() => {
     if (!getMcpRuntime() || !cloudRestored || !teamId) return;
@@ -69,13 +83,14 @@ export function useConversationRuns(input: ConversationRunsInput): void {
         const fresh = runs.filter(run => run.mine === true
           && (before ? !before.has(run.id) : !isTerminalCloudStatus(run.status)));
         if (fresh.length === 0) return;
-        cloudRuns.follow(fresh);
+        waiting.current = [...fresh, ...waiting.current];
+        followHere.current();
         show(fresh, before === null);
       } catch (error) {
         logError('mcp.runs.poll', error);
       }
     };
     const stop = startVisibilityAwarePolling(read, CONVERSATION_RUNS_POLL_MS, CONVERSATION_RUNS_POLL_MS);
-    return () => { stopped = true; stop(); };
+    return () => { stopped = true; stop(); waiting.current = []; };
   }, [cloudRestored, teamId, cloudRuns]);
 }

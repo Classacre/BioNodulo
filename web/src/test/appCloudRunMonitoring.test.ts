@@ -18,6 +18,7 @@ import { cloudAccountAtom, type CloudConfig } from '../state/appAtoms';
 import { flushLogs, logsAtom, setLogs } from '../state/logs';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { canvasRunAtom, canvasRunScopeAtom, getRuns, setRuns, updateRun } from '../state/runs';
+import { openedFromOutside } from '../features/workflow/openWorkflow';
 import type { Workflow } from '../types';
 import { CLOUD_RUN_POLL_VISIBLE_MS } from '../utils/pollingPolicy';
 
@@ -192,8 +193,9 @@ describe('a run started elsewhere', () => {
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden);
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(0); });
   };
+  const tabOf = (saved: Workflow) => openedFromOutside(saved).workflow;
   const painted = (view: ReturnType<typeof monitor>) => {
-    store.set(canvasRunScopeAtom, { workflow, editorMode: true, cloudSources: view.result.current.canvasSources });
+    store.set(canvasRunScopeAtom, { workflow: tabOf(workflow), editorMode: true, cloudSources: view.result.current.canvasSources });
     return store.get(canvasRunAtom)?.run_id;
   };
 
@@ -212,6 +214,33 @@ describe('a run started elsewhere', () => {
     expect(polled()).toContain('from-chat');
     expect(isOwnRunId('from-chat')).toBe(true);
     expect(painted(view)).toBe('from-chat');
+    view.unmount();
+  });
+
+  it('is painted on a workflow that was made here, though the website hands its fields back in another order', async () => {
+    const made: Workflow = { ...workflow, nodes: [{ id: 'reads', type: 'input_file', position: [0, 0], params: { source: 'auto', file: 'reads.fq' } }] };
+    mocks.getCloudWorkflow.mockResolvedValue({ ...made, nodes: [{ params: { file: 'reads.fq', source: 'auto' }, type: 'input_file', id: 'reads', position: [0, 0] }] });
+    const view = monitor({ activeWorkflow: made });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    act(() => view.result.current.follow([summary('from-chat', { mine: true })]));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    store.set(canvasRunScopeAtom, { workflow: tabOf(made), editorMode: true, cloudSources: view.result.current.canvasSources });
+    expect(store.get(canvasRunAtom)?.run_id).toBe('from-chat');
+    view.unmount();
+  });
+
+  it('does not take the canvas from a newer run of the person when it is found late', async () => {
+    const view = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    act(() => {
+      view.result.current.rememberSource('mine-now', tabOf(workflow));
+      setRuns([{ run_id: 'mine-now', workflow_id: 'wf-cloud', status: 'running', workflow_name: 'Cloud QC', node_statuses: [], node_outputs: {},
+        execution_plan: [], previews: {}, artifacts: {}, options: { cloud: true }, start_time: new Date(now).toISOString() }]);
+    });
+    mocks.listCloudRunSummaries.mockResolvedValue([summary('older', { createdAt: new Date(now - 60_000).toISOString() })]);
+    await back(false);
+    expect(getRuns().map(run => run.run_id)).toEqual(['mine-now', 'older']);
+    expect(painted(view)).toBe('mine-now');
     view.unmount();
   });
 

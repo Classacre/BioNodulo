@@ -72,9 +72,11 @@ describe('a run the conversation starts', () => {
     await settle();
     host.list([run('new')]);
     await host.next();
-    expect(host.followed()).toEqual([['new']]);
     expect(host.props.openCloudWorkflow).toHaveBeenCalledExactlyOnceWith('wf');
     expect(notices()).toEqual([]);
+    expect(host.followed()).toEqual([]);
+    host.view.rerender({ ...host.props, activeWorkflow: workflow('wf') });
+    expect(host.followed()).toEqual([['new']]);
   });
 
   it('is told with a way there when another workflow is open', async () => {
@@ -83,6 +85,8 @@ describe('a run the conversation starts', () => {
     host.list([run('new')]);
     await host.next();
     expect(host.props.openCloudWorkflow).not.toHaveBeenCalled();
+    // Several editors of one conversation share an allowance: only the one that shows the run follows it.
+    expect(host.followed()).toEqual([]);
     expect(notices()).toEqual(['mcpHost.runStarted Counts']);
     getNotificationsSnapshot()[0].actions[0].onClick('conversation-run');
     expect(host.props.openCloudWorkflow).toHaveBeenCalledExactlyOnceWith('wf');
@@ -93,8 +97,11 @@ describe('a run the conversation starts', () => {
     await settle();
     host.list([run('two', { workflowName: 'Newest' }), run('one')]);
     await host.next();
-    expect(host.followed()).toEqual([['two', 'one']]);
     expect(notices()).toEqual(['mcpHost.runStarted Newest']);
+    host.view.rerender({ ...host.props, activeWorkflow: workflow('wf') });
+    host.view.rerender({ ...host.props, activeWorkflow: workflow('other') });
+    host.view.rerender({ ...host.props, activeWorkflow: workflow('wf') });
+    expect(host.followed()).toEqual([['two', 'one']]);
   });
 });
 
@@ -110,9 +117,10 @@ describe('the runs there were when the editor opened', () => {
   it('are followed while they go on, and move no canvas', async () => {
     const host = chat({ activeWorkflow: workflow('untitled', 0) }, [run('going'), run('earlier', { status: 'completed' })]);
     await settle();
-    expect(host.followed()).toEqual([['going']]);
     expect(host.props.openCloudWorkflow).not.toHaveBeenCalled();
     expect(notices()).toEqual(['mcpHost.runStarted Counts']);
+    host.view.rerender({ ...host.props, activeWorkflow: workflow('wf') });
+    expect(host.followed()).toEqual([['going']]);
   });
 
   it('are known only from a reading that could tell', async () => {

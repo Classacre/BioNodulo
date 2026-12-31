@@ -16,7 +16,8 @@ import { choiceDialog } from '../../state/dialogs';
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../../types';
 import { noteForeignContent } from '../runs/foreignContent';
 import { workflowDocuments } from '../workflow/documents';
-import { normalizeWorkflow, stableJson, type OpenWorkflow } from '../workflow/openWorkflow';
+import { normalizeWorkflow, type OpenWorkflow } from '../workflow/openWorkflow';
+import { stableJson } from '../../utils/stableJson';
 import { openedAs, sameContent } from '../workflow/roomSteps';
 
 /** The room's tab, for as long as it is the one on screen and in its room. */

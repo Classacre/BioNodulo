@@ -2,7 +2,7 @@ import type * as Y from 'yjs';
 import type { Workflow, WorkflowNode, WorkflowEdge, WorkflowParameter } from '../types';
 import type { Comment } from './types';
 import { digest } from '../features/workflow/cloudSaveQueue';
-import { stableJson } from '../features/workflow/openWorkflow';
+import { stableJson } from '../utils/stableJson';
 import { framesFromLegacyGroups, listsLegacyGroups } from '../features/workflow/legacyGroups';
 import { placeNodes } from '../features/workflow/placeNodes';
 import { hasPlace, inLinkOrder, linksPerInput } from '../utils/inputLinks';

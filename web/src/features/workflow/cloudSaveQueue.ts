@@ -62,7 +62,8 @@ import { logError } from '../../state/logging';
 import type { Workflow } from '../../types';
 import { roomRule, type DocumentBaseline, type SaveStatus, type WorkflowDocuments } from './documents';
 import { inLinkOrder } from '../../utils/inputLinks';
-import { createRequestId, isSubstantiveDraft, normalizeWorkflow, stableJson, workflowSaveKey, type OpenWorkflow } from './openWorkflow';
+import { createRequestId, isSubstantiveDraft, normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from './openWorkflow';
+import { stableJson } from '../../utils/stableJson';
 
 /**
  * A tab whose content is not confirmed saved: waiting, on its way, refused, or

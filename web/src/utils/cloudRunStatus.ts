@@ -7,10 +7,15 @@
 
 import type { RunSubmissionContext } from '@bionodulo/contract';
 import type { NodeStatus, RunRecord, Workflow } from '../types';
+import { stableJson } from './stableJson';
 
-/** Local submission evidence only; saved node IDs cannot prove an unchanged graph. */
+/**
+ * What a run of this graph does, as one text: saved node ids alone cannot prove
+ * an unchanged graph. The website's store hands the fields back in another
+ * order, which changes nothing.
+ */
 export function cloudRunWorkflowKey(workflow: Workflow): string {
-  return JSON.stringify({
+  return stableJson({
     id: workflow.id, version: workflow.version, app: workflow.app,
     nodes: workflow.nodes.map(node => ({
       id: node.id, type: node.type, params: node.params,

@@ -18,7 +18,7 @@
 import { inLinkOrder, linksPerInput } from '../../utils/inputLinks';
 import type { Workflow } from '../../types';
 import { roomRule } from './documents';
-import { stableJson } from './openWorkflow';
+import { stableJson } from '../../utils/stableJson';
 
 /**
  * - room: the stamp is at the row's revision or a later one. The room is that

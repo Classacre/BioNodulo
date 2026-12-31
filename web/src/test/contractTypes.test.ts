@@ -40,7 +40,7 @@ import {
 import { finishUpload } from '../api/cloudFiles';
 import { listCloudFiles, verifyCloudUploads } from '../api/cloudFileList';
 import { joinCloudInvite, renewGuestRoom } from '../collab/cloudInvite';
-import { stableJson } from '../features/workflow/openWorkflow';
+import { stableJson } from '../utils/stableJson';
 
 function fixture<T>(model: string): T {
   return JSON.parse(readFileSync(resolve(process.cwd(), '../contract/fixtures', `${model}.json`), 'utf-8')) as T;

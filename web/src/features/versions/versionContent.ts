@@ -8,7 +8,8 @@ import { withReadableLinks } from '../../utils/workflowEdges';
 import { nodeTitleOf } from '../issues/graphChecks';
 import { editedUi } from '../workflow/documents';
 import { framesFromLegacyGroups } from '../workflow/legacyGroups';
-import { normalizeWorkflow, stableJson, type OpenWorkflow } from '../workflow/openWorkflow';
+import { normalizeWorkflow, type OpenWorkflow } from '../workflow/openWorkflow';
+import { stableJson } from '../../utils/stableJson';
 
 /**
  * `workflow` with the steps, the links, the frames and the workflow parameters

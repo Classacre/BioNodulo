@@ -8,6 +8,7 @@ import { createWorkflowId } from '../../utils/workflowId';
 import { hasNewTabName } from '../../utils/workflowNaming';
 import { framesFromLegacyGroups } from './legacyGroups';
 import { placeNodes } from './placeNodes';
+import { stableJson } from '../../utils/stableJson';
 
 /** A workflow held open in a tab. Every entry path assigns it an id. */
 export type OpenWorkflow = Workflow & { id: string };
@@ -66,17 +67,6 @@ export function emptyWorkflow(): OpenWorkflow {
     id: createWorkflowId(), version: '2.0', app: 'bionodulo', name: i18n.t('common.untitled'), description: '',
     nodes: [], edges: [], outputs: {}, parameters: [],
   };
-}
-
-/** JSON with the fields of every object in one order, undefined ones left out. */
-export function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(item => stableJson(item)).join(',')}]`;
-  if (value && typeof value === 'object') {
-    const fields = value as Record<string, unknown>;
-    return `{${Object.keys(fields).filter(name => fields[name] !== undefined).sort()
-      .map(name => `${JSON.stringify(name)}:${stableJson(fields[name])}`).join(',')}}`;
-  }
-  return JSON.stringify(value) ?? 'null';
 }
 
 // Tabs the user is not editing keep their object identity across updates, so

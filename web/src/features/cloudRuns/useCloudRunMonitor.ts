@@ -20,7 +20,7 @@ import type { CloudConfig } from '../../state/appAtoms';
 import { cloudNodeOutputsAtom } from '../../state/cloudPreview';
 import { logError } from '../../state/logging';
 import { appendLog, setLogs } from '../../state/logs';
-import { addRun, getRuns, setRuns, subscribeRuns, updateRun } from '../../state/runs';
+import { addRun, addRunByStart, getRuns, setRuns, subscribeRuns, updateRun } from '../../state/runs';
 import type { RunRecord, Workflow } from '../../types';
 import { deriveCloudNodeOutputs, latestCloudRunForWorkflow } from '../../utils/cloudPreview';
 import { cloudRunWorkflowKey, isTerminalCloudStatus, mapCloudRunStatus } from '../../utils/cloudRunStatus';
@@ -33,6 +33,7 @@ import {
   lostSubmissionRun, mayBeLostRun, ownRunIdsAtom, rememberOwnRun, type LostSubmission,
 } from '../runs/runOwnership';
 import { claimRun, cloudRunOnItsWay } from '../runs/runSubmission';
+import { openedFromOutside } from '../workflow/openWorkflow';
 
 /** When the team's runs are read again after a submission whose answer was lost. */
 export const RECONCILE_DELAYS_MS = [0, 15_000, 60_000, 120_000] as const;
@@ -211,7 +212,8 @@ export function useCloudRunMonitor({
       // goes on with an ended run by the same rule.
       const unchanged = Date.parse(cloudWorkflowRevision(workflow) ?? '') <= Date.parse(createdAt);
       if (!unchanged || startedIn !== generation.current || canvasSources.current.has(id)) return;
-      rememberSource(id, workflow);
+      // As a tab holds it: opening moves older input names to today's.
+      rememberSource(id, openedFromOutside(workflow).workflow);
       // The canvas looks for its run again when the list changes.
       if (getRuns().some(run => run.run_id === id)) updateRun(id, {});
     }).catch(error => logError('cloud.runs.source', error));
@@ -254,8 +256,8 @@ export function useCloudRunMonitor({
   // with the workflow it was started from when that is known (on the desktop a
   // tab, not the cloud row).
   const registerSummaries = useCallback((summaries: RunSummary[], follow?: ReadonlyMap<string, string | undefined>) => {
-    // Registration prepends; newest-first API results are reversed so the most
-    // recent runs stay at the top of the Runs panel.
+    // The website lists the newest first: from the back, so that runs created
+    // at the same moment keep its order.
     for (const summary of [...summaries].reverse()) {
       if (beingCancelled.current.has(summary.id)) continue;
       const followed = follow?.has(summary.id) === true;
@@ -266,7 +268,7 @@ export function useCloudRunMonitor({
       // that has ended already is history, not news. Inside an MCP host the
       // host's runs stay the host's.
       if (going && summary.mine === true && !getMcpRuntime()) rememberOwnRun(summary.id);
-      addRun(restored);
+      addRunByStart(restored);
       if (going || followed) {
         poll(summary.id, {
           workflow_id: restored.workflow_id, workflow_name: restored.workflow_name, start_time: restored.start_time,
@@ -281,6 +283,7 @@ export function useCloudRunMonitor({
     if (lostPresses.current.length > 0) return null;
     // The answer to this window's own submission may come after this list.
     for (const { workflowId } of summaries) await cloudRunOnItsWay(workflowId ?? undefined);
+    if (lostPresses.current.length > 0) return null;
     const known = new Set(getRuns().map(run => run.run_id));
     return summaries.filter(summary => !known.has(summary.id));
   }, []);

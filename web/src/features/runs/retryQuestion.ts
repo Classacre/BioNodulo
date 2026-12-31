@@ -14,7 +14,8 @@ import { logError } from '../../state/logging';
 import type { ObjectInfo, RunRecord, Workflow } from '../../types';
 import { formatRunTime, runStartTime, runTitle } from '../../utils/runDisplay';
 import { whatDiffers, withVersion } from '../versions/versionContent';
-import { stableJson, type OpenWorkflow } from '../workflow/openWorkflow';
+import { type OpenWorkflow } from '../workflow/openWorkflow';
+import { stableJson } from '../../utils/stableJson';
 import { runContentKey } from './foreignContent';
 
 /** How many of the differences the question names. */
