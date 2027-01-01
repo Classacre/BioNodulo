@@ -147,7 +147,7 @@ describe('AppMenu', () => {
     expect(rowNames(file)).toEqual([
       'New workflow tab', 'Import workflow', 'Export workflow', 'Save a copy…', SEPARATOR,
       'Reopen closed tab', 'Recently closed…', 'Duplicate current workflow tab', 'Close current workflow tab', SEPARATOR,
-      'Versions', 'Suggest workflow name', 'Copy share URL', SEPARATOR,
+      'Versions', 'Audit log', 'Suggest workflow name', 'Copy share URL', SEPARATOR,
       'Settings',
     ]);
     // Nothing was closed yet, so there is nothing to reopen or list.

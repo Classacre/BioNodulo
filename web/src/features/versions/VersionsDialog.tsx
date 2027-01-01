@@ -17,6 +17,7 @@ import { confirmDialog, promptDialog } from '../../state/dialogs';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
 import type { ObjectInfo, Workflow } from '../../types';
+import { byDay, dayName } from './byDay';
 import { VersionDiff } from './VersionDiff';
 import { VersionRefusedError, versionsOf } from './versionStores';
 import '../../i18n/locales/en-surfaces/versions';
@@ -30,18 +31,6 @@ interface VersionsDialogProps {
   workflow: Workflow;
   objectInfo: ObjectInfo;
   onClose: () => void;
-}
-
-/** The versions by the day they are from, in the order of the list. */
-function byDay(versions: readonly WorkflowVersion[]): Array<{ day: Date; versions: WorkflowVersion[] }> {
-  const days: Array<{ day: Date; versions: WorkflowVersion[] }> = [];
-  for (const version of versions) {
-    const day = new Date(version.savedAt);
-    const last = days[days.length - 1];
-    if (last?.day.toDateString() === day.toDateString()) last.versions.push(version);
-    else days.push({ day, versions: [version] });
-  }
-  return days;
 }
 
 const NONE_TO_SHOW = { unsaved: 'versions.notSavedYet', guest: 'versions.ofTheTeam', ended: 'versions.sessionEnded' } as const;
@@ -60,17 +49,8 @@ export default function VersionsDialog({ workflow, objectInfo, onClose }: Versio
 
   const format = useMemo(() => ({
     time: new Intl.DateTimeFormat(i18n.language, { timeStyle: 'short' }),
-    day: new Intl.DateTimeFormat(i18n.language, { weekday: 'long', day: 'numeric', month: 'long' }),
-    year: new Intl.DateTimeFormat(i18n.language, { dateStyle: 'long' }),
     both: new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }),
   }), [i18n.language]);
-  const dayName = (day: Date) => {
-    const today = new Date();
-    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-    if (day.toDateString() === today.toDateString()) return t('versions.today');
-    if (day.toDateString() === yesterday.toDateString()) return t('versions.yesterday');
-    return (day.getFullYear() === today.getFullYear() ? format.day : format.year).format(day);
-  };
   const when = (version: WorkflowVersion) => format.both.format(new Date(version.savedAt));
   const nameOf = (version: WorkflowVersion) => version.name ?? t('versions.automatic');
 
@@ -205,11 +185,11 @@ export default function VersionsDialog({ workflow, objectInfo, onClose }: Versio
           {!store && <div className="collab-sheet-empty">{t(NONE_TO_SHOW[kept.why])}</div>}
           {store && versions === null && !problem && <div className="collab-sheet-empty" role="status">{t('versions.loading')}</div>}
           {versions?.length === 0 && <div className="collab-sheet-empty">{t('versions.none')}</div>}
-          {byDay(versions ?? []).map(group => (
-            <section key={group.versions[0].id} aria-label={dayName(group.day)}>
-              <h3 className="version-day">{dayName(group.day)}</h3>
+          {byDay(versions ?? [], version => version.savedAt).map(group => (
+            <section key={group.entries[0].id} aria-label={dayName(group.day, i18n.language, t)}>
+              <h3 className="version-day">{dayName(group.day, i18n.language, t)}</h3>
               <ul>
-                {group.versions.map(version => (
+                {group.entries.map(version => (
                   <li key={version.id} className="version-row">
                     <div className="version-head">
                       <span className={`version-kind${version.name === null ? '' : ' is-named'}`}>

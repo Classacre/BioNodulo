@@ -206,6 +206,7 @@ inherit them rather than declare the defaults again.
 | `--shadow`, `--shadow-lg` | Card and floating-surface shadows |
 | `--font-mono` | Monospace text: logs, values, code |
 | `--bypass`, `--bypass-contrast` | The bypassed-node colour and the text on it |
+| `--ai`, `--ai-contrast` | The mark of what an AI did and the text on it. Always beside a word or an icon |
 | `--z-toast`, `--z-modal`, `--z-popover`, `--z-tooltip` | The z-index ladder below |
 
 `npm run lint:css` fails on a `var(--x)` whose property is defined neither in

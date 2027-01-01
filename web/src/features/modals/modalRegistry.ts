@@ -27,7 +27,7 @@ export const MODALS = {
   share: { component: lazy(() => import('../../collab/ShareDialog')) },
   invite: { component: lazy(() => import('../../collab/InviteDialog')) },
   versions: { component: lazy(() => import('../versions/VersionsDialog')) },
-  audit: { component: lazy(() => import('../../collab/AuditLog')) },
+  audit: { component: lazy(() => import('../auditLog/AuditLogDialog')) },
 } as const;
 
 export type ModalId = keyof typeof MODALS;

@@ -212,7 +212,7 @@
 .collab-user-access { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 6px 6px 42px; }
 .collab-user-access .is-danger { color: var(--danger); }
 
-/* The versions (ux/versions.css), their comparison and the audit log: lists that fill their dialog edge to edge. */
+/* The versions (ux/versions.css), their comparison and the audit log (ux/audit-log.css): lists that fill their dialog edge to edge. */
 .collab-sheet > .modal-subheader { display: flex; justify-content: flex-end; padding: 8px 14px; border-bottom: 1px solid var(--border); }
 .collab-sheet > .modal-body { padding: 0; display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
 /* The two sheets sit where the docks sit, under the top bar and the tabs,
@@ -234,48 +234,6 @@
 .collab-badge:focus-visible,
 :is(.collab-sheet, .share-dialog, .auth-dialog, .comments-drawer) :is(button, a, select, [tabindex]):focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
-}
-
-/* The audit log. */
-.audit-summary {
-  display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px;
-  border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted);
-}
-.audit-filters {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-}
-.audit-filters .select-input, .audit-filters .text-input { width: 100%; min-width: 0; box-sizing: border-box; }
-.audit-date { display: grid; gap: 4px; font-size: 11px; color: var(--muted); }
-.audit-apply { grid-column: 2; justify-self: end; }
-.audit-table { flex: 1 1 auto; overflow-y: auto; }
-.audit-row {
-  display: flex; align-items: center; gap: 6px; padding: 6px 14px;
-  border-bottom: 1px solid var(--border); font-size: 11px;
-}
-.audit-row-head {
-  position: sticky; top: 0; background: var(--surface-2);
-  font-size: 10px; font-weight: 600; color: var(--muted);
-}
-.audit-time { flex: 0 0 104px; color: var(--muted); }
-.audit-user { flex: 0 0 64px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.audit-action-cell { flex: 0 0 86px; min-width: 0; }
-.audit-target { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.audit-action {
-  --audit-tone: var(--muted);
-  --audit-text: var(--audit-tone);
-  display: inline-block; max-width: 100%; padding: 1px 6px; border-radius: 4px;
-  font-size: 10px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  color: color-mix(in srgb, var(--audit-text) 70%, var(--text));
-  background: color-mix(in srgb, var(--audit-tone) 12%, transparent);
-}
-.audit-action[data-tone="added"] { --audit-tone: var(--success); --audit-text: var(--success-text); }
-.audit-action[data-tone="removed"] { --audit-tone: var(--danger); --audit-text: var(--danger-text); }
-.audit-action[data-tone="changed"] { --audit-tone: var(--accent); }
-.audit-action[data-tone="comment"] { --audit-tone: var(--warning); --audit-text: var(--warning-text); }
-.audit-pages {
-  display: flex; justify-content: space-between; align-items: center; padding: 8px 14px;
-  border-top: 1px solid var(--border); font-size: 11px; color: var(--muted);
 }
 
 /* The Share dialog. */

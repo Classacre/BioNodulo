@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from bionodulo.contract.preflight import CloudRunValues
 
@@ -371,3 +371,54 @@ class KeepVersionRequest(BaseModel):
         if (self.kind == "named") != (self.name is not None):
             raise ValueError("name goes with kind 'named', and only with it")
         return self
+
+
+# The limits of web/src/features/auditLog/workflowChanges.ts, which makes these.
+_Few = Field(max_length=40)
+_Count = Annotated[int, Field(ge=0, le=1_000_000)]
+
+
+class AuditedStep(BaseModel):
+    """A step an edit added or removed, by its names."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(max_length=200)
+    type: str = Field(max_length=200)
+    title: str | None = Field(None, max_length=80)
+
+
+class AuditedStepChange(AuditedStep):
+    """A step an edit changed: the settings by name, never a value."""
+
+    params: Annotated[list[Annotated[str, Field(max_length=80)]], _Few]
+    renamed: Literal[True] | None = None
+    state: Literal[True] | None = None
+
+
+class AuditedChanges(BaseModel):
+    """What an edit changed in a workflow. A field that is not known is refused: it could hold a value."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    added: Annotated[list[AuditedStep], _Few]
+    removed: Annotated[list[AuditedStep], _Few]
+    changed: Annotated[list[AuditedStepChange], _Few]
+    linksAdded: _Count
+    linksRemoved: _Count
+    moved: _Count
+    renamed: Literal[True] | None = None
+    described: Literal[True] | None = None
+    other: Literal[True] | None = None
+    more: _Count | None = None
+
+
+class AuditRequest(BaseModel):
+    """Request body for POST /api/workflow_audit: what somebody did to a workflow the editor keeps."""
+
+    workflow_id: str = Field(min_length=1, max_length=500)
+    action: Literal["update", "version_save", "version_restore", "version_delete"]
+    changes: AuditedChanges | None = None
+    assistant: bool = Field(False, description="The editor's own AI assistant did it")
+    by_others: bool = Field(False, description="Somebody else in a shared session did it, not the person at this computer")
+    person: str = Field("", max_length=200, description="The person's display name, when the editor knows one")

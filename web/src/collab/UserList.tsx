@@ -7,6 +7,7 @@ import type { CollabRole, LivePresenceUser } from './types';
 import { apiDelete, apiGet, apiPost } from '../api/client';
 import { collabHostOf, collabToken, getCollabHost } from '../api/remoteBase';
 import { logError } from '../state/logging';
+import '../i18n/locales/en-surfaces/collab';
 
 interface ShareRecord {
   id: string;

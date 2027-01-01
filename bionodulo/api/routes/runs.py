@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from bionodulo.api.deps import RequireExecute, RunQueueDep, State, require_execute_permission
 from bionodulo.api.program_readers import Reader, for_a_program
+from bionodulo.api.routes.audit import log_run
 from bionodulo.api.routes.runtime_artifacts import resolve_resume_checkpoint
 from bionodulo.api.schemas import QueueReorderRequest, RunCreateRequest
 from bionodulo.core.paths import new_run_id, safe_run_dir
@@ -51,7 +52,8 @@ def run_refusal_error(refusal: RunRefusal) -> HTTPException:
 @router.post("/runs")
 async def create_run(request: Request, state: State, body: RunCreateRequest) -> dict[str, Any]:
     """Submit a workflow for execution, or preview it when dry_run is true."""
-    require_execute_permission(request, body.workflow_id or body.workflow.get("id"))
+    workflow_id = body.workflow_id or body.workflow.get("id")
+    person = require_execute_permission(request, workflow_id)
     wf_name = body.workflow.get("name", body.name or "Untitled")
     run_id = new_run_id(str(wf_name))
     execution_options = {
@@ -114,6 +116,8 @@ async def create_run(request: Request, state: State, body: RunCreateRequest) -> 
         force=body.no_cache,
         force_nodes=set(body.force_nodes),
     )
+    if workflow_id:
+        await asyncio.to_thread(log_run, request, state, str(workflow_id), run_id, person)
 
     return {"run_id": run_id, "status": "queued", "name": body.name, "workflow_name": wf_name}
 

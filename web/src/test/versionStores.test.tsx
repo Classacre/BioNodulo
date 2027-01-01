@@ -32,6 +32,9 @@ const on = (method: string, start: string, body: unknown, status = 200) => {
   answers.unshift(request => (request.method === method && request.url.includes(start) ? { status, body } : undefined));
 };
 const requests = () => sent.filter(request => request.url.includes('version')).map(({ method, url }) => `${method} ${url}`);
+/** What the audit log of this computer is told besides the edits. */
+const logged = () => sent.filter(request => request.url.endsWith('/workflow_audit') && request.body?.action !== 'update')
+  .map(({ body }) => [body!.workflow_id, body!.action, body!.person]);
 const bodies = () => sent.filter(request => request.url.includes('version') && request.body).map(request => request.body!);
 
 beforeEach(() => {
@@ -105,6 +108,7 @@ describe('a workflow on this computer', () => {
       definition: { id: 'wf', name: 'Mine', nodes: [{ id: 'a', params: { v: 'edited' } }] },
     });
     expect(values()).toEqual(['a=old', 'b=old']);
+    expect(logged()).toEqual([['wf', 'version_restore', '']]);
     // Whoever made it: a queue mode waits for a press of Run.
     expect(foreignContent.has('wf')).toBe(true);
 
@@ -122,6 +126,7 @@ describe('a workflow on this computer', () => {
     on('POST', 'workflow_versions', { detail: 'disk full' }, 500);
     await act(async () => { await expect(own().restore('v1')).rejects.toMatchObject({ status: 500 }); });
     expect(values()).toEqual(['a=1']);
+    expect(logged()).toEqual([]);
   });
 
   it('is not touched, and nothing is kept, for a version that holds just that', async () => {
@@ -165,6 +170,7 @@ describe('a workflow on this computer', () => {
     expect(bodies()).toEqual([
       expect.objectContaining({ kind: 'named', name: 'Before the review', saved_by: 'Ada' }), { name: 'Another word' },
     ]);
+    expect(logged()).toEqual([['wf', 'version_save', 'Ada'], ['wf', 'version_delete', 'Ada']]);
   });
 
   it('says what a refusal means', async () => {

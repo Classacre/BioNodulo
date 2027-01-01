@@ -81,6 +81,16 @@ export const DOCUMENT_COMMANDS: Command[] = [
     run: ctx => ctx.services.openDialog('versions'),
   },
   {
+    // Who changed what in the open workflow, and what an AI did; also inside a chat.
+    id: 'workflow.audit',
+    titleKey: 'auditLog.title',
+    descriptionKey: 'auditLog.description',
+    group: COMMAND_GROUPS.Workflow,
+    icon: 'activity',
+    keywords: ['audit', 'history', 'changes', 'who', 'AI'],
+    run: ctx => ctx.services.openDialog('audit'),
+  },
+  {
     id: 'workflow.loadLatest',
     get titleKey() {
       return getCommandContext()?.editorMode === false ? 'workflowTabs.loadOtherWindow' : 'cloudSave.loadLatest';

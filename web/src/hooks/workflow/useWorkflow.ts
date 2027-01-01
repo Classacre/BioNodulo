@@ -5,6 +5,8 @@ import { getDefaultStore, useAtomValue } from 'jotai';
 import { submitCloudRun, submitLocalRun, type RunOptions } from '../../api/runs';
 import { CloudRunSubmissionError, cloudWriteContext } from '../../api/website';
 import { forgetNodeResultAtoms } from '../../features/runFeedback/runResults';
+import { assistantWork } from '../../features/auditLog/assistantWork';
+import { noteOthersTurn, takeOthersTurns } from '../../features/auditLog/othersTurns';
 import { foreignContent, noteForeignContent } from '../../features/runs/foreignContent';
 import type { ClosedTab } from '../../features/workflow/closedTabs';
 import { storedContentId } from '../../features/workflow/cloudSaveQueue';
@@ -129,7 +131,10 @@ export function useWorkflow() {
     let warned = false;
     const localWriter: LocalWorkflowWriter = new LocalWorkflowWriter(ok => {
       if (ok) {
-        for (const wf of localWriter.written?.workflows ?? []) workflowDocuments.markSaved(wf.id, workflowSaveKey(wf));
+        for (const wf of localWriter.written?.workflows ?? []) {
+          workflowDocuments.markSaved(wf.id, workflowSaveKey(wf));
+          assistantWork.saved(wf.id, assistantWork.of(wf.id));
+        }
       }
       workflowDocuments.setLocalSaveStatus(ok ? 'saved' : 'error', ok ? Date.now() : undefined);
       if (ok || warned) return;
@@ -148,6 +153,10 @@ export function useWorkflow() {
       const taken = new Set(replaced.filter(([, now]) => workflowDocuments.takenByOthers.lostBy(now).lost).map(([, now]) => now.id));
       import('../../features/versions/keepReplaced').then(unit => unit.keepReplaced(replaced, savedAt, taken))
         .catch((error: unknown) => logError('versions.keepReplaced', error));
+      const byAssistant = new Set(replaced.map(([, now]) => now.id).filter(id => assistantWork.of(id)));
+      const turns = takeOthersTurns();
+      import('../../features/auditLog/logReplaced').then(unit => unit.logReplaced(replaced, byAssistant, turns))
+        .catch((error: unknown) => logError('auditLog.logReplaced', error));
     });
     return localWriter;
   });
@@ -309,6 +318,8 @@ export function useWorkflow() {
       const next = normalizeWorkflow({ ...w, ...change(w) });
       // Heard once more when React runs this again: the same change of the same tab.
       workflowDocuments.noteRoomChange(id, w, next);
+      // The website knows by itself who saves.
+      if (!live.current.editorMode) noteOthersTurn(id, w, next);
       return next;
     }));
   }, []);

@@ -27,6 +27,7 @@ import { withWorkflowId } from '../../utils/workflowId';
 import { clearShareHash, readWorkflowFromHash } from '../../utils/workflowShare';
 import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { renderRecentThumbnail } from '../../utils/workflowThumbnail';
+import { assistantWork } from '../auditLog/assistantWork';
 import { foreignContent, noteForeignContent } from '../runs/foreignContent';
 import { workflowDocuments } from '../workflow/documents';
 import { noteDroppedLinks, type OpenWorkflow } from '../workflow/openWorkflow';
@@ -279,6 +280,7 @@ export function useTemplateActions({
       const next = whole();
       // The assistant made it: a queue mode does not run it before the person presses Run.
       noteForeignContent(heldTab(), next);
+      assistantWork.note(activeWorkflowId);
       replaceDocument(placeOf(), activeWorkflowId, next);
     };
     const openBeside = () => {

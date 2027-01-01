@@ -208,7 +208,10 @@ export function cloudWriteContext(userId: string | null | undefined, teamId: str
   return userId && teamId ? { expectedUserId: userId, expectedTeamId: teamId } : null;
 }
 
-type CreateCloudWorkflowOptions = Partial<CloudWriteContext> & {
+/** The editor's own assistant made what is saved: the audit log says so. An older website passes it over. */
+interface AssistantMark { byAssistant?: true }
+
+type CreateCloudWorkflowOptions = Partial<CloudWriteContext> & AssistantMark & {
   clientRequestId?: string;
   workflow?: Workflow;
 };
@@ -219,11 +222,12 @@ export async function createCloudWorkflow(name: string, options?: CreateCloudWor
 
 /** The created row itself, revision included. A replayed `clientRequestId` returns the row as it is now. */
 export function createCloudWorkflowRow(name: string, options?: CreateCloudWorkflowOptions): Promise<WorkflowRow> {
-  const body: WorkflowCreate = options ? {
+  const body: WorkflowCreate & AssistantMark = options ? {
     name,
     clientRequestId: options.clientRequestId,
     expectedUserId: options.expectedUserId,
     expectedTeamId: options.expectedTeamId,
+    ...(options.byAssistant ? { byAssistant: true } : {}),
     ...(options.workflow ? {
       ...(options.workflow.description?.trim() ? { description: options.workflow.description } : {}),
       definition: workflowDefinition(options.workflow),
@@ -256,10 +260,10 @@ export function workflowDefinition(wf: Workflow): WorkflowDocument {
  * since that revision.
  */
 export function saveCloudWorkflow(
-  wf: Workflow, context?: CloudWriteContext & Pick<WorkflowWrite, 'expectedUpdatedAt' | 'takenByOthers'>,
+  wf: Workflow, context?: CloudWriteContext & Pick<WorkflowWrite, 'expectedUpdatedAt' | 'takenByOthers'> & AssistantMark,
 ): Promise<WorkflowSaved> {
   const { id, name, description } = wf;
-  const body: WorkflowWrite = {
+  const body: WorkflowWrite & AssistantMark = {
     name: name || 'Untitled',
     description: description || null,
     definition: workflowDefinition(wf),

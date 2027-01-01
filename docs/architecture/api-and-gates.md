@@ -19,7 +19,7 @@ running code. So the browser is all that stands between it and every page the pe
 and the gates below close what a browser leaves open.
 
 Tokens are asked for only while `bionodulo.collab.enabled` is on: to start, stop, reorder,
-retry or delete runs (`require_execute_permission`), for versions and for `/ws`. The editor turns the setting
+retry or delete runs (`require_execute_permission`), for versions, for the audit log and for `/ws`. The editor turns the setting
 on for the length of a shared session and off at every start, so a session never survives a
 reload. A guest token never runs anything.
 

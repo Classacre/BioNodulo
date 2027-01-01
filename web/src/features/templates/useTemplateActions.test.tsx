@@ -8,6 +8,7 @@ import { getRecentWorkflows } from '../../state/recentWorkflows';
 import type { TemplateInfo, Workflow } from '../../types';
 import { LOCAL_BROWSER_STORAGE_SCOPE } from '../../utils/browserStorageScope';
 import { buildShareUrl } from '../../utils/workflowShare';
+import { assistantWork } from '../auditLog/assistantWork';
 import { foreignContent } from '../runs/foreignContent';
 import { workflowDocuments } from '../workflow/documents';
 import { getDialogSnapshot, resolveDialog } from '../../state/dialogs';
@@ -24,13 +25,13 @@ vi.mock('../../api/client', async importOriginal => ({
 const t = ((key: string) => key) as unknown as TFunction;
 const owner = {};
 const open = (id: string, nodes = 0): OpenWorkflow => ({
-  id, name: id, app: 'bionodulo', version: '2.0', outputs: {}, parameters: [{ name: 'p', type: 'string' }],
+  id, name: id, app: 'bionodulo', version: '2.0', description: '', outputs: {}, parameters: [{ name: 'p', type: 'string' }],
   nodes: Array.from({ length: nodes }, (_, index) => ({ id: `n${index}`, type: 'debug', position: [0, index * 100] as [number, number], params: {} })),
   edges: [],
 });
 const template: TemplateInfo = { id: 'qc', name: 'QC', filename: 'qc.json', description: '', node_count: 1 } as TemplateInfo;
 const templateWorkflow = (): Workflow => ({
-  name: 'QC', app: 'bionodulo', version: '2.0', outputs: {},
+  name: 'QC', app: 'bionodulo', version: '2.0', description: '', outputs: {},
   nodes: [{ id: 'reads', type: 'input_fastq', position: [0, 0], params: {} }], edges: [],
 });
 
@@ -135,7 +136,10 @@ describe('the assistant\'s workflow', () => {
     const props = host();
     const { result } = renderHook(() => useTemplateActions(props));
 
+    expect(assistantWork.of('tab')).toBeUndefined();
     await act(async () => { await result.current.applyWorkflow(templateWorkflow()); });
+    // The next save of this workflow tells the audit log whose work it takes along.
+    expect(assistantWork.of('tab')).toBeDefined();
 
     expect(contentReplaced).toHaveBeenCalledExactlyOnceWith('tab');
     expect(vi.mocked(props.setWorkflow).mock.calls[0][1](open('tab'))).toMatchObject({ id: 'tab', name: 'QC' });

@@ -1,0 +1,36 @@
+/* The audit log: who did what to the open workflow. The sheet, its days and its problem line are those of the versions (versions.css). */
+.audit-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.audit-choice { display: flex; margin-right: auto; }
+.audit-choice > .btn { display: inline-flex; align-items: center; gap: 4px; }
+.audit-choice > .btn:first-child { border-radius: 6px 0 0 6px; }
+.audit-choice > .btn:last-child { margin-left: -1px; border-radius: 0 6px 6px 0; }
+.audit-choice > .btn[aria-pressed='true'] {
+  position: relative; border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--text); font-weight: 600;
+}
+/* A long list draws only the rows in view. */
+.audit-entry {
+  padding: 8px 14px; border-bottom: 1px solid var(--border); border-left: 3px solid transparent;
+  content-visibility: auto; contain-intrinsic-size: auto 52px;
+}
+.audit-who { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; color: var(--text-2); font-size: 11px; }
+.audit-who > time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.audit-person { min-width: 0; color: var(--text); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.audit-for { min-width: 0; overflow-wrap: anywhere; }
+.audit-entry > p { margin: 3px 0 0; color: var(--text); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.audit-entry strong { font-weight: 600; }
+/* A step that is still there, and the rest of a long list. */
+.audit-step, .audit-more {
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left;
+  text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer;
+}
+.audit-step { font-weight: 600; }
+.audit-step:hover, .audit-more:hover { text-decoration-style: solid; }
+/* What an AI did. */
+.audit-entry[data-assistant] { border-left-color: var(--ai); background: color-mix(in srgb, var(--ai) 10%, var(--surface)); }
+.audit-ai {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 9px;
+  background: var(--ai); color: var(--ai-contrast); font-weight: 600;
+}
+.audit-ai-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.audit-older { display: flex; justify-content: center; padding: 12px 14px; }

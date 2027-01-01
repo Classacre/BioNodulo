@@ -20,7 +20,8 @@ export type CommandDialog =
   | 'batchSheet'
   | 'gettingStarted'
   | 'recentlyClosed'
-  | 'versions';
+  | 'versions'
+  | 'audit';
 
 
 /** Boolean settings a command can flip. */

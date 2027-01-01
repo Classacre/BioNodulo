@@ -147,6 +147,32 @@ since. Deleting the version removes it. No tool of the assistant or of an MCP se
 refuses them to a connected program. The comparison names the settings that differ and not their values. A workflow
 that is removed from Recently closed takes its versions along.
 
+## The audit log
+
+Every workflow has an audit log, with or without a session: who changed what and when, and what an AI did. It is in the
+File menu, the collaboration menu and the command list (`workflow.audit`), also inside a chat.
+
+| | Written by | Read from |
+| --- | --- | --- |
+| Workflow in the cloud | The website, with every save | The website, `/workflows/{id}/audit` |
+| Workflow on this computer | The editor, with every write of the browser's record (`logReplaced.ts`); the backend for the runs it starts | The app's backend, `audit.db`; `/api/workflow_audit` |
+| Workflow joined at a host | That host's editor and backend | `/api/collab/workflows/{id}/audit` |
+
+- **It names steps and settings and never a value,** which can be a password. `workflowChanges` compares two states of a workflow. It
+  exists here and at the website; `workflowChanges.cases.json` is the same table of cases in both. The app's backend refuses a field
+  it does not know.
+- **An AI is told apart** by `assistant` and by the name of the app. A person's own edit in the window of a chat is theirs, "in ChatGPT". The website decides both
+  by the sign-in of the app and not by anything a request says. A proposal of the editor's own assistant is noted when it is applied
+  (`assistantWork.ts`), and the next save that is accepted says so, as `byAssistant` or `assistant`. A run that the MCP package starts on this computer counts as an AI's.
+- **In a session the host's editor writes for everybody.** `othersTurns.ts` keeps apart what the room brought, so it is not put down to the host.
+  A guest sees what belongs to the session that is on, and nothing from before it.
+- The dialog shows the saves of one person with less than five minutes between them as one entry. A step that came and went in between is
+  not named.
+- On this computer the newest 2,000 entries of each person stay for a workflow. A workflow that is removed from Recently closed takes them along. An entry that
+  cannot be written disturbs no save and no run.
+
+Everything is in `features/auditLog`, loaded with the dialog or with the first write; `auditStores.ts` is the one way to the three places.
+
 ## Runs
 
 `state/runs.ts` is the only writer of what the editor knows of runs. Every start goes through

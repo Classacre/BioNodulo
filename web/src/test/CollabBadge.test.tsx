@@ -47,6 +47,12 @@ function roomWith(...names: string[]) {
   }
 }
 
+/** The people list loads the first time it is opened. */
+const pressActiveUsers = () => act(async () => {
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Active users' }));
+  await import('../collab/UserList');
+});
+
 beforeEach(async () => {
   await setLanguage('en');
   transport.COLLAB_TRANSPORT = 'local';
@@ -59,7 +65,7 @@ beforeEach(async () => {
   store.set(authUserAtom, null);
   store.set(activeModalAtom, null);
   store.set(rightDockAtom, null);
-  commands = installTestCommands({ services: { openDialog: dialog => { if (dialog === 'versions') openModal(dialog); } } });
+  commands = installTestCommands({ services: { openDialog: dialog => { if (dialog === 'versions' || dialog === 'audit') openModal(dialog); } } });
 });
 afterEach(() => {
   commands.dispose();
@@ -197,9 +203,9 @@ describe('the collaboration menu', () => {
     expect(screen.getByText('Modo sin conexión activo. Inicia una sala temporal o únete desde un enlace compartido de BioNodulo.')).toBeInTheDocument();
     // Comments are kept with the workflow, in a session or not.
     expect(screen.getByRole('menuitem', { name: 'Comentarios' })).toBeEnabled();
-    // So are versions.
+    // So are versions and the audit log.
     expect(screen.getByRole('menuitem', { name: 'Versiones' })).toBeEnabled();
-    expect(screen.getByRole('menuitem', { name: 'Registro de auditoría' })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Registro de auditoría' })).toBeEnabled();
     expect(screen.getByRole('menuitem', { name: 'Ajustes de colaboración' })).toBeEnabled();
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Crear enlace de colaboración' }));
@@ -211,7 +217,7 @@ describe('the collaboration menu', () => {
     expect(store.get(collabRequestsAtom)).toEqual([{ type: 'create' }, { type: 'join', target: undefined }]);
   });
 
-  it('opens the dialogs, the comments and the people of a session on the local transport', () => {
+  it('opens the dialogs, the comments and the people of a session on the local transport', async () => {
     roomWith('Ada');
     store.set(authUserAtom, { id: 'me', name: 'Me', color: '#111' });
     inSession({ connected: true, synced: true });
@@ -226,7 +232,7 @@ describe('the collaboration menu', () => {
 
     // The people list opens inside the menu and is filled from the room's presence.
     // Who is in the workflow on screen needs no workflow name under them.
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Active users' }));
+    await pressActiveUsers();
     expect(screen.getByRole('menu')).toBeInTheDocument();
     expect(screen.getByText('Ada')).toBeInTheDocument();
     expect(screen.getByText('Me (You)')).toBeInTheDocument();
@@ -239,6 +245,9 @@ describe('the collaboration menu', () => {
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Versions' }));
     expect(store.get(activeModalAtom)?.id).toBe('versions');
+    fireEvent.click(badge());
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Audit log' }));
+    expect(store.get(activeModalAtom)?.id).toBe('audit');
     fireEvent.click(badge());
     fireEvent.click(screen.getByRole('menuitem', { name: 'Comments' }));
     expect(store.get(rightDockAtom)).toBe('comments');
@@ -268,7 +277,7 @@ describe('the collaboration menu', () => {
     expect(invites()).toBe(false);
   });
 
-  it('offers nothing the cloud room cannot do: no audit log', () => {
+  it('offers the versions and the audit log of a cloud workflow too', async () => {
     transport.COLLAB_TRANSPORT = 'cloud';
     store.set(cloudConfigAtom, hostedEditor);
     store.set(authUserAtom, { id: 'u', name: 'Me', color: '#111' });
@@ -278,9 +287,9 @@ describe('the collaboration menu', () => {
 
     fireEvent.click(badge());
     expect(menuItems()).toEqual([
-      'Invite collaborator', 'Share workflow', 'Active users2', 'Comments', 'Versions', 'Stop collaboration', 'Collaboration settings',
+      'Invite collaborator', 'Share workflow', 'Active users2', 'Comments', 'Versions', 'Audit log', 'Stop collaboration', 'Collaboration settings',
     ]);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Active users' }));
+    await pressActiveUsers();
     expect(screen.getByText('Ada')).toBeInTheDocument();
     expect(screen.queryByText('No live collaboration sessions')).not.toBeInTheDocument();
 
@@ -304,49 +313,49 @@ describe('the collaboration menu', () => {
     expect(menuItems()).not.toContain('Share workflow');
   });
 
-  it('opens plain every time: the people list of the last opening is closed again, however the menu was closed', () => {
+  it('opens plain every time: the people list of the last opening is closed again, however the menu was closed', async () => {
     roomWith('Ada');
     inSession({ connected: true, synced: true });
     render(<CollabBadge currentWorkflowId="workflow-1" />);
     const peopleList = () => document.querySelector('.collab-user-list');
-    const openPeople = () => {
+    const openPeople = async () => {
       fireEvent.click(badge());
       expect(peopleList()).toBeNull();
       // One press on "Active users" shows the people; it never has to be pressed twice.
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Active users' }));
+      await pressActiveUsers();
       expect(peopleList()).toHaveTextContent('Ada');
     };
 
-    openPeople();
+    await openPeople();
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 
-    openPeople();
+    await openPeople();
     fireEvent.click(badge());
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 
-    openPeople();
+    await openPeople();
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 
-    openPeople();
+    await openPeople();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Comments' }));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 
     // A second press on "Active users" folds it and leaves the menu open.
-    openPeople();
+    await openPeople();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Active users' }));
     expect(peopleList()).toBeNull();
     expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 
-  it('lets the arrow keys go through the people as through the other rows of the menu', () => {
+  it('lets the arrow keys go through the people as through the other rows of the menu', async () => {
     roomWith('Ada');
     inSession({ connected: true, synced: true });
     render(<CollabBadge currentWorkflowId="workflow-1" />);
     fireEvent.click(badge());
     const activeUsers = screen.getByRole('menuitem', { name: 'Active users' });
-    fireEvent.click(activeUsers);
+    await pressActiveUsers();
     activeUsers.focus();
     fireEvent.keyDown(activeUsers, { key: 'ArrowDown' });
     const people = within(screen.getByRole('group', { name: 'Active users' })).getAllByRole('menuitem');
@@ -355,12 +364,12 @@ describe('the collaboration menu', () => {
     expect(people.map(person => person.textContent).join(' ')).toContain('Ada');
   });
 
-  it('does not bring the people list back in the next session when the last one ended with it open', () => {
+  it('does not bring the people list back in the next session when the last one ended with it open', async () => {
     roomWith('Ada');
     inSession({ connected: true, synced: true });
     render(<CollabBadge currentWorkflowId="workflow-1" />);
     fireEvent.click(badge());
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Active users' }));
+    await pressActiveUsers();
     expect(document.querySelector('.collab-user-list')).not.toBeNull();
 
     // The session ends from elsewhere (the settings, the host) while the menu is open.

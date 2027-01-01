@@ -60,6 +60,7 @@ import {
 import i18n from '../../i18n';
 import { logError } from '../../state/logging';
 import type { Workflow } from '../../types';
+import { assistantWork } from '../auditLog/assistantWork';
 import { roomRule, type DocumentBaseline, type SaveStatus, type WorkflowDocuments } from './documents';
 import { inLinkOrder } from '../../utils/inputLinks';
 import { createRequestId, isSubstantiveDraft, normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from './openWorkflow';
@@ -483,6 +484,8 @@ export class CloudSaveQueue {
       // change of this tab's own content replaces its timer.
       if (this.scheduledKeys.get(id) !== key) this.clearTimer(id);
       const saved = this.documents.savedKey(id) === key && !this.queuedKeys.has(id);
+      // The person took it back before it was saved.
+      if (saved) assistantWork.saved(id, assistantWork.of(id));
       if (saved || this.scheduledKeys.get(id) === key || this.queuedKeys.get(id) === key) {
         if (!this.queuedKeys.has(id) && this.scheduledKeys.get(id) !== key && this.states[id] && this.states[id].key !== key) {
           this.clearStates([id]);
@@ -505,9 +508,11 @@ export class CloudSaveQueue {
     this.clearTimer(id);
     this.setState(id, { key, phase: 'pending' });
     this.scheduledKeys.set(id, key);
+    // Read with the content: what the assistant makes while this waits belongs to the next save.
+    const byAssistant = assistantWork.of(id);
     const send = () => {
       this.scheduledKeys.delete(id);
-      void this.enqueue(wf, key).catch(() => undefined);
+      void this.enqueue(wf, key, byAssistant).catch(() => undefined);
     };
     this.timers.set(id, setTimeout(() => {
       this.timers.delete(id);
@@ -561,7 +566,7 @@ export class CloudSaveQueue {
     this.latestKeys.set(id, key);
     this.clearTimer(id);
     this.setState(id, { key, phase: 'pending' });
-    return this.enqueue(wf, key);
+    return this.enqueue(wf, key, assistantWork.of(id));
   }
 
   /** The user asked again for a save that failed. */
@@ -573,15 +578,15 @@ export class CloudSaveQueue {
   // Writes of one tab finish in edit order even if a slower request overlaps
   // the next debounce. The returned promise rejects when this write failed;
   // the chain itself never does.
-  private enqueue(wf: OpenWorkflow, key: string): Promise<void> {
+  private enqueue(wf: OpenWorkflow, key: string, byAssistant: number | undefined): Promise<void> {
     const id = wf.id;
     this.queuedKeys.set(id, key);
-    const outcome = (this.chains.get(id) ?? Promise.resolve()).then(() => this.put(wf, key));
+    const outcome = (this.chains.get(id) ?? Promise.resolve()).then(() => this.put(wf, key, byAssistant));
     this.chains.set(id, outcome.catch(() => undefined));
     return outcome;
   }
 
-  private async put(wf: OpenWorkflow, key: string): Promise<void> {
+  private async put(wf: OpenWorkflow, key: string, byAssistant: number | undefined): Promise<void> {
     const id = wf.id;
     if (!this.alive()) return;
     let taken: ReturnType<WorkflowDocuments['takenByOthers']['lostBy']> | undefined;
@@ -595,7 +600,9 @@ export class CloudSaveQueue {
       }
       if (this.latestKeys.get(id) === key && this.states[id]?.key === key) this.setState(id, { key, phase: 'saving' });
       taken = this.documents.takenByOthers.lostBy(wf);
-      const lost = taken.lost ? { takenByOthers: true } : {};
+      const said = {
+        ...(taken.lost ? { takenByOthers: true } : {}), ...(byAssistant === undefined ? {} : { byAssistant: true as const }),
+      };
       for (let resends = 0; ; resends += 1) {
         const expected = this.documents.updatedAt(id);
         try {
@@ -603,10 +610,11 @@ export class CloudSaveQueue {
           if (this.documents.isConflicted(id)) throw new Error(i18n.t('cloudSave.conflictMessage'));
           this.noteSent(id, key);
           const row = await saveCloudWorkflow(wf, {
-            ...this.writeContext, ...lost, ...(expected === undefined ? {} : { expectedUpdatedAt: expected }),
+            ...this.writeContext, ...said, ...(expected === undefined ? {} : { expectedUpdatedAt: expected }),
           });
           if (!this.alive()) return;
           this.confirm(id, key, row?.updatedAt);
+          assistantWork.saved(id, byAssistant);
           return;
         } catch (error) {
           if (!this.alive()) return;
@@ -615,7 +623,10 @@ export class CloudSaveQueue {
           const outcome = refused ? await this.settleRefusal(id, key, expected, resends < MAX_RESENDS)
             : error instanceof WebsiteApiError && error.status === 404 && await this.rowIsGone(id) ? 'gone' : 'failed';
           if (!this.alive()) return;
-          if (outcome === 'stored') return;
+          if (outcome === 'stored') {
+            assistantWork.saved(id, byAssistant);
+            return;
+          }
           if (outcome === 'resend') continue;
           if (outcome === 'gone') {
             this.release(id, key);
@@ -1050,8 +1061,10 @@ export class CloudSaveQueue {
     }
     if (!wf.cloudRequestId) this.host.setRequestId(draftId, draft.cloudRequestId);
     this.setState(draftId, { key, phase: 'creating' });
+    const byAssistant = assistantWork.of(draftId);
     const request = createCloudWorkflow(draft.name || i18n.t('common.untitled'), {
       clientRequestId: draft.cloudRequestId, workflow: draft, ...this.writeContext,
+      ...(byAssistant === undefined ? {} : { byAssistant: true as const }),
     }).then(created => {
       if (!this.alive()) return;
       const rowId = created.id;
@@ -1062,6 +1075,8 @@ export class CloudSaveQueue {
       // The tab keeps its undo steps under the row's id; what the row holds is
       // its saved state, so edits made meanwhile are saved next.
       this.documents.rename(draftId, rowId);
+      assistantWork.saved(draftId, byAssistant);
+      assistantWork.rename(draftId, rowId);
       this.documents.markSaved(rowId, workflowSaveKey(created), cloudWorkflowRevision(created));
       this.host.onCreated(draftId, rowId, this.closedDraftIds.has(draftId));
       this.clearStates([draftId]);

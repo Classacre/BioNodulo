@@ -376,7 +376,10 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - After a page was killed, a host may be asked although nobody changed the room.
 - The role of a guest is known for the room they joined last only.
 - The app's backend tells a newcomer about others only once they move.
-- Cloud rooms have no sharing with a named user and no audit log.
+- Cloud rooms have no sharing with a named user.
+- Of an edit that somebody else in a session on the app's backend made, the audit log says that it was not the host, and not who it was.
+- In a live cloud session the audit log names the person whose tab saved a change first. That can be a colleague of the one who made it, and then
+  a change of the editor's own assistant has no AI mark.
 - A role that an app from before this rule stored counts as one from a link, also when it was given by name: it goes with the next session.
 - After the host's page was loaded again, guests stay in the session and its links go on working, although the page shows no session. The next stop of a
   session in that browser, or closing the app, ends them.

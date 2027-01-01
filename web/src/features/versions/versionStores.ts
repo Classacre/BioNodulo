@@ -12,17 +12,15 @@ import { getDefaultStore } from 'jotai';
 import { apiDelete, apiGet, apiPost, apiRequest, ApiError } from '../../api/client';
 import { collabHostOf } from '../../api/remoteBase';
 import { call, rowToWorkflow, WebsiteApiError } from '../../api/website';
-import { ownSession } from '../../auth/authStorage';
-import { isTunnelGuest } from '../../auth/identity';
-import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { getCommandContext, type CommandServices } from '../../commands/context';
-import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
-import { collabRoom, collabRoomIdAtom, collabSessionAtom } from '../../state/collabSession';
+import { collabRoom, collabRoomIdAtom } from '../../state/collabSession';
+import { logHere } from '../auditLog/logHere';
 import { noteForeignContent } from '../runs/foreignContent';
 import type { CloudRows } from '../workflow/cloudSaveQueue';
 import { workflowDocuments } from '../workflow/documents';
 import { frameIfRebuilt } from '../workflow/frameReplaced';
 import { noteDroppedLinks, normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../workflow/openWorkflow';
+import { personName, whereKept } from '../workflow/whereKept';
 import { withVersion } from './versionContent';
 
 export interface VersionStore {
@@ -155,13 +153,6 @@ function cloudVersions(id: string, { queue, adopt }: CloudRows): VersionStore {
 
 const OWN = 'api/workflow_versions';
 
-/** Whose work it is, as far as the app knows: the name given in a session, or that of the account. */
-function personName(): string {
-  const store = getDefaultStore();
-  const inSession = store.get(collabSessionAtom).status === 'active' ? ownSession()?.user.name : undefined;
-  return inSession ?? store.get(authUserAtom)?.name ?? '';
-}
-
 /** Hands a state of a workflow to the app's own backend; how long until a replaced one is due again. */
 export function keepOnThisComputer(
   workflow: WorkflowDocument,
@@ -177,9 +168,15 @@ function ownVersions(id: string): VersionStore {
   return {
     list: async () => (await apiGet<{ versions: WorkflowVersion[] }>(`${OWN}?workflow_id=${encodeURIComponent(id)}`)).versions,
     read,
-    save: async name => { await asked(keepOnThisComputer(document(), { kind: 'named', name })); },
+    save: async name => {
+      await asked(keepOnThisComputer(document(), { kind: 'named', name }));
+      logHere(id, 'version_save');
+    },
     rename: async (versionId, name) => { await asked(apiRequest(one(versionId), { method: 'PUT', json: { name } })); },
-    remove: async versionId => { await asked(apiDelete(one(versionId))); },
+    remove: async versionId => {
+      await asked(apiDelete(one(versionId)));
+      logHere(id, 'version_delete');
+    },
     restore: async versionId => {
       const held = await read(versionId);
       if (!changesTab(id, held)) return false;
@@ -188,6 +185,7 @@ function ownVersions(id: string): VersionStore {
         kind: 'before_restore', ...(savedAt ? { saved_at: new Date(savedAt).toISOString() } : {}),
       });
       putIntoTab(id, held);
+      logHere(id, 'version_restore');
       return true;
     },
   };
@@ -224,16 +222,14 @@ function sessionVersions(id: string): VersionStore {
 
 /** Where the versions of the open workflow are, as things stand now. */
 export function versionsOf(id: string): VersionsOf {
-  const store = getDefaultStore();
-  if (store.get(cloudConfigAtom)?.editorMode) {
-    const rows = services().cloudRows();
-    if (rows?.queue.isServerBacked(id)) return { store: cloudVersions(id, rows), readOnly: false };
-    const invite = store.get(cloudInviteSessionAtom);
-    return { store: null, why: invite && !invite.member && invite.workflowId === id ? 'guest' : 'unsaved' };
+  const kept = whereKept(id);
+  switch (kept) {
+    case 'cloud': return { store: cloudVersions(id, services().cloudRows()!), readOnly: false };
+    case 'here': return { store: ownVersions(id), readOnly: false };
+    case 'host': {
+      const inRoom = getDefaultStore().get(collabRoomIdAtom) === id;
+      return { store: sessionVersions(id), readOnly: inRoom && collabRoom.current?.canWrite() === false };
+    }
+    default: return { store: null, why: kept };
   }
-  if (!collabHostOf(id) && !isTunnelGuest()) return { store: ownVersions(id), readOnly: false };
-  // A page that came through the host's tunnel is still there after the session.
-  if (!collabHostOf(id) && store.get(collabSessionAtom).status !== 'active') return { store: null, why: 'ended' };
-  const inRoom = store.get(collabRoomIdAtom) === id;
-  return { store: sessionVersions(id), readOnly: inRoom && collabRoom.current?.canWrite() === false };
 }

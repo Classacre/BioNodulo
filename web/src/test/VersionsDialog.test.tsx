@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowVersion } from '@bionodulo/contract';
-import AuditLog from '../collab/AuditLog';
+import AuditLogDialog from '../features/auditLog/AuditLogDialog';
 import VersionsDialog from '../features/versions/VersionsDialog';
 import { VersionRefusedError, type VersionsOf, type VersionStore } from '../features/versions/versionStores';
 import { setLanguage } from '../i18n';
@@ -251,11 +251,11 @@ describe('the buttons', () => {
 
 describe('the versions and the audit log', () => {
   it('close on Escape and by their own button, like every dialog', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ entries: [] }), { status: 200 })));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ entries: [], next: null }), { status: 200 })));
     kept.of = { store, readOnly: false };
     for (const sheet of [
       <VersionsDialog key="versions" workflow={workflow} objectInfo={{}} onClose={onClose} />,
-      <AuditLog key="audit" workflowId="wf" isOpen onClose={onClose} />,
+      <AuditLogDialog key="audit" workflow={workflow} objectInfo={{}} onClose={onClose} />,
     ]) {
       onClose.mockReset();
       const view = render(sheet);

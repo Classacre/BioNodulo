@@ -8,11 +8,11 @@ import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCollabHost } from '../api/remoteBase';
 import { setAuthSession } from '../auth/authStorage';
-import AuditLog from '../collab/AuditLog';
 import ShareDialog from '../collab/ShareDialog';
 import UserList from '../collab/UserList';
 import type { LivePresenceUser } from '../collab/types';
 import { setCommandContext, type CommandContext } from '../commands/context';
+import AuditLogDialog from '../features/auditLog/AuditLogDialog';
 import VersionsDialog from '../features/versions/VersionsDialog';
 import { resolveDialog, getDialogSnapshot } from '../state/dialogs';
 import { collabSessionAtom, IDLE_COLLAB_SESSION } from '../state/collabSession';
@@ -110,10 +110,8 @@ async function useVersions(workflowId: string, to: Sent['to']) {
   setCommandContext(null);
 }
 async function useAudit(workflowId: string, to: Sent['to']) {
-  const view = render(<AuditLog workflowId={workflowId} isOpen onClose={() => undefined} />);
-  await arrived(`GET ${to} /api/collab/workflows/${workflowId}/audit`);
-  press('Export CSV');
-  await arrived(`GET ${to} /api/collab/workflows/${workflowId}/audit/export`);
+  const view = render(<AuditLogDialog workflow={{ id: workflowId, nodes: [], edges: [] } as unknown as Workflow} objectInfo={{}} onClose={() => undefined} />);
+  await arrived(to === 'tunnel' ? `GET tunnel /api/collab/workflows/${workflowId}/audit?limit=51` : `GET own /api/workflow_audit?workflow_id=${workflowId}&limit=50`);
   view.unmount();
 }
 async function useShare(workflowId: string, to: Sent['to']) {
