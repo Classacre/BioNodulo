@@ -59,8 +59,9 @@ const readUpTo = new WeakMap<CloudSaveQueue, string | null>();
 function handsOn(id: string, queue: CloudSaveQueue): boolean {
   const store = getDefaultStore();
   return store.get(runSubmittingAtom) || store.get(editingTitleAtom) !== null || dialogIsOpen() || canvasGesture()
-    // A value that is being typed and that its step has not taken over (ParamControl). One that
-    // is no value and was left behind says so under its field, and stays there.
+    // A value that is being typed and that its step has not taken over (ParamControl), or a name for
+    // the workflow (WorkflowTabs). A text that is no value and was left behind says so under its
+    // field, and stays there.
     || (document.hasFocus() && Boolean(document.activeElement?.closest('[data-pending]'))) || queue.isSaving(id);
 }
 

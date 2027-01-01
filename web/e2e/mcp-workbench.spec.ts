@@ -328,14 +328,24 @@ test('canvas changes use cloud autosave and preserve the full library', async ({
 
 test('remote revision conflict preserves the other editor\'s saved workflow', async ({ page }) => {
   const f = await fixture(page);
-  f.externalEdit('Remote collaborator version');
+  const pulses = () => f.requests.filter(request => request.path === `/api/workflows/${workflowId}/pulse`).length;
+  await expect.poll(pulses).toBeGreaterThan(0);
   await f.app.locator('.workflow-tabs .wf-tab.active').dblclick();
   const name = f.app.locator('.workflow-tabs .wf-tab.active input');
   await name.fill('My conflicting edit');
+  // Saved while the name is being typed, and the editor hears of it: it waits with the newer version.
+  f.externalEdit('Remote collaborator version');
+  const before = pulses();
+  await expect.poll(pulses, { timeout: 13_000 }).toBeGreaterThan(before);
+  await page.waitForTimeout(1_500);
   await name.press('Enter');
-  await expect.poll(() => f.requests.filter(r => r.surface === 'website' && r.method === 'PUT' && r.path === `/api/workflows/${workflowId}`).length, { timeout: 12_000 }).toBeGreaterThan(0);
+  // Both stay: the person is asked, and nothing is saved over the other one in the meantime.
+  await f.app.locator('.island-pill').click();
+  await expect(f.app.getByRole('button', { name: 'Load latest' })).toBeVisible({ timeout: 13_000 });
+  await expect(f.app.getByRole('button', { name: 'Save mine as a copy' })).toBeVisible();
+  await expect(f.app.locator('.workflow-tabs')).toContainText('My conflicting edit');
+  await page.waitForTimeout(3_000);
   expect(f.row().name).toBe('Remote collaborator version');
-  await expect(f.app.locator('.app-shell')).toContainText(/conflict|failed|retry|save/i);
   expect(f.browserApi).toEqual([]);
   expect(f.unknown).toEqual([]);
 });
