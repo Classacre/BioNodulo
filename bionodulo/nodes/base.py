@@ -153,6 +153,18 @@ class BaseNode(abc.ABC):
         return paths
 
     @classmethod
+    def OUTPUTS_BEFORE_THE_RUN(cls, inputs: dict[str, Any], step_dir: Path) -> dict[str, Any] | None:
+        """What :meth:`run` will hand on, by output, when *inputs* alone say it; None when only the run can tell.
+
+        For a node with a ``run`` of its own whose files always get the same
+        names in *step_dir*, the step's folder. An exported pipeline can then
+        give the tool behind it these paths; without it that tool is started
+        by BioNodulo. Nothing may be looked up on the disk. It holds for the
+        ``run`` of the same class: a class that changes ``run`` says it anew.
+        """
+        return None
+
+    @classmethod
     def lifecycle_metadata(cls) -> dict[str, Any]:
         """Return version lifecycle hints for UI and workflow manifests."""
         status = "deprecated" if cls.DEPRECATED else "active"

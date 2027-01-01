@@ -257,6 +257,7 @@ class BodyRunner:
             hidden_inputs=state.hidden_inputs if hidden is None else hidden,
             node_records={},
             folder_numbers={},
+            folder_names={},
             hidden_keys=state.hidden_keys if hidden_keys is None else hidden_keys,
             settled_keys=self.settled_keys,
             stores_results=self.stores_results,

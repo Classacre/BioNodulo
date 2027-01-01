@@ -239,6 +239,27 @@ override `run` for what one of them does.
 
 A hook that runs in a worker thread must not touch the event loop.
 
+### The step in an exported pipeline
+
+An export to another pipeline language writes a step with its own command when the
+step is nothing but that command: no `run` of its own, none of the hooks 3, 4, 7
+and 8, and no look at a file, the environment or the computer in hooks 1, 2 and 5.
+The command may not change its folder, make a link or need a full path either,
+because the paths in it are relative there. Every other step is run by BioNodulo
+(`bionodulo/converter/portable.py` decides it). So use a hook when you need it, and
+only then.
+
+Between two steps goes the folder that the step before has made, and nothing else.
+A file that a tool writes beside its input, such as an index, does not reach the
+next step: write it into the step's own folder and hand it on. The same holds for a
+path in a `STRING` input, which no export knows for a file: declare a file type.
+
+A tool behind a step with a `run` of its own can keep its command only when the
+names of the files it gets are known before the run. Where they always follow from
+the inputs, say them in `OUTPUTS_BEFORE_THE_RUN(inputs, step_dir)`, as the input
+steps do (`bionodulo/nodes/builtin/input_family/adapter.py`). It holds for the
+class that also has the `run`.
+
 ## A step in Python
 
 A `BaseNode` has `async def run(self, **kwargs)`. `kwargs` holds the inputs and

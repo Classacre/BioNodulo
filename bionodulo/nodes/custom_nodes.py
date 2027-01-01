@@ -73,6 +73,16 @@ def _custom_module_root(module: object) -> str | None:
     return _CUSTOM_LOADED_MODULES.get(module)
 
 
+def custom_folder_of(node_class: Any) -> str | None:
+    """The custom-node root a person's own *node_class* was loaded from, None for any other class."""
+    name = str(getattr(node_class, "__module__", "") or "")
+    for loaded in (name, name.partition(".")[0]):
+        root = _custom_module_root(sys.modules.get(loaded))
+        if root is not None:
+            return root
+    return None
+
+
 def _is_installed_location(path: str | Path) -> bool:
     """Whether ``path`` lies where Python or pip put installed code."""
     try:

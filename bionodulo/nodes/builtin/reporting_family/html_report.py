@@ -126,6 +126,12 @@ def _shown_path(path: Path, context: Any) -> str:
     of a report that is made to be passed on.
     """
     absolute = Path(os.path.abspath(path))
+    executor: Any = getattr(context, "executor", None)
+    if hasattr(executor, "folder_of_run"):
+        # An exported pipeline keeps the folders of its steps in another place than a run.
+        own_run = Path(os.path.abspath(executor.folder_of_run(str(getattr(context, "run_id", "")))))
+        if absolute != own_run and absolute.is_relative_to(own_run):
+            return _shorten(absolute.relative_to(own_run).as_posix())
     workspace_dir = getattr(context, "workspace_dir", None) if context is not None else None
     if workspace_dir:
         runs = Path(os.path.abspath(workspace_dir)) / "runs"

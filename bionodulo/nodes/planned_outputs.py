@@ -119,6 +119,29 @@ def _with_text_paths(value: Any) -> Any:
     return value
 
 
+_SAYS = ("OUTPUTS_BEFORE_THE_RUN", "run")
+
+
+def outputs_known_before(
+    node_class: Any, values: dict[str, Any], planned: list[Path] | dict[str, Any], node_dir: Path
+) -> dict[str, Any] | None:
+    """What a run of the step hands on when *values* alone say it, None when only the run can tell.
+
+    A step that runs its command and nothing else hands on the files of its
+    plan (*planned*). Any other says so itself (``OUTPUTS_BEFORE_THE_RUN``).
+    """
+    from bionodulo.nodes.command_node import CommandNode
+
+    if getattr(node_class, "run", None) is CommandNode.run:
+        return outputs_by_name(node_class, planned)
+    # What a class says holds for its own run, not for the run of a class made from it.
+    says = next((name for owner in getattr(node_class, "__mro__", ()) for name in _SAYS if name in vars(owner)), None)
+    if says != _SAYS[0]:
+        return None
+    found = node_class.OUTPUTS_BEFORE_THE_RUN(values, node_dir)
+    return found if isinstance(found, dict) else None
+
+
 def outputs_not_made(node_class: Any, outputs: dict[str, Any]) -> list[str]:
     """The declared outputs a step has no file for, in the order the node declares them."""
     return [name for name in getattr(node_class, "RETURN_NAMES", ()) or () if outputs.get(name) in (None, [], ())]
