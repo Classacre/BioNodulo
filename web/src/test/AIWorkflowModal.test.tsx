@@ -743,11 +743,17 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    const reasoningToggle = screen.getByRole('button', { name: /Mostrar actividad/ });
-    expect(reasoningToggle).toBeInTheDocument();
-    fireEvent.click(reasoningToggle);
-    expect(screen.getByRole('button', { name: /Ocultar actividad/ })).toBeInTheDocument();
-    expect(screen.getByText('Get workflow summary resultado')).toBeInTheDocument();
+    expect(screen.queryByText('Reasoning text')).not.toBeInTheDocument();
+    const line = screen.getByRole('button', { name: 'Usó 1 herramienta' });
+    expect(line).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(line);
+    expect(screen.getByText('Razonamiento')).toBeInTheDocument();
+    expect(screen.getByText('Reasoning text')).toBeInTheDocument();
+    expect(screen.getByText('test-model')).toBeInTheDocument();
+    const row = screen.getByRole('button', { name: /^Get workflow summary/ });
+    expect(row).toHaveTextContent('Completado');
+    fireEvent.click(row);
+    expect(screen.getByText('Respuesta')).toBeInTheDocument();
     expect(screen.getByText('Cambios propuestos')).toBeInTheDocument();
     expect(screen.getByText('La IA sugiere modificar el flujo de trabajo.')).toBeInTheDocument();
     expect(screen.queryByText('La IA sugiere modificar el workflow.')).not.toBeInTheDocument();
@@ -918,7 +924,7 @@ describe('AIWorkflowModal i18n', () => {
     expect(screen.getAllByRole('button', { name: /Detener/ })).toHaveLength(2);
   });
 
-  it('starts elapsed and last activity clocks at zero after an idle modal', async () => {
+  it('starts the seconds of a new answer at zero after an idle modal', async () => {
     await import('../i18n');
     let clock = 1_000;
     const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => clock);
@@ -930,9 +936,8 @@ describe('AIWorkflowModal i18n', () => {
         target: { value: 'Check progress' },
       });
       fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-      expect(screen.getByText('0s elapsed')).toBeInTheDocument();
-      expect(screen.getByText('Last activity 0s ago')).toBeInTheDocument();
-      expect(screen.queryByText(/-\d+s elapsed/)).not.toBeInTheDocument();
+      expect(screen.getByText('0 s')).toBeInTheDocument();
+      expect(screen.queryByText(/-\d+ s/)).not.toBeInTheDocument();
     } finally {
       dateNow.mockRestore();
     }
@@ -953,9 +958,12 @@ describe('AIWorkflowModal i18n', () => {
     fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'scan' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
     expect(await screen.findByText('Final response')).toBeInTheDocument();
+    expect(screen.queryByText('Model response received')).not.toBeInTheDocument();
+    expect(screen.queryByText('Scan')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Used 1 tool/ }));
     expect(screen.getByText('Model response received')).toBeInTheDocument();
-    expect(screen.getByText('Scan result')).toBeInTheDocument();
-    expect(screen.getAllByText('Completed').length).toBeGreaterThan(0);
+    // The call and its answer are one row, with its state and time.
+    expect(screen.getByRole('button', { name: /^Scan/ })).toHaveTextContent('ScanCompleted1.2 s');
     expect(screen.queryByText('Partial')).not.toBeInTheDocument();
   });
 
@@ -971,9 +979,13 @@ describe('AIWorkflowModal i18n', () => {
     render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
     fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'read it' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
-    fireEvent.click(await screen.findByRole('button', { name: /^Get workflow result/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Used 1 tool/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Get workflow/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Preview JSON' }));
-    const shown = Array.from(document.querySelectorAll('.ai-step-pre')).map(element => element.textContent ?? '');
+    // The proposal, what the tool was given and what it answered.
+    const blocks = Array.from(document.querySelectorAll('.ai-step-pre')).map(element => element.textContent ?? '');
+    expect(blocks).toHaveLength(3);
+    const shown = blocks.filter(text => text !== '{}');
     expect(shown).toHaveLength(2);
     for (const text of shown) {
       expect(text).toContain('"api_key": "***"');
@@ -993,8 +1005,10 @@ describe('AIWorkflowModal i18n', () => {
     render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
     fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'check' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
-    expect(screen.getAllByText('Checking nodes')).toHaveLength(1);
+    expect(screen.queryByText('Checking nodes')).not.toBeInTheDocument();
     expect(screen.getByText('Done')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Details/ }));
+    expect(screen.getAllByText('Checking nodes')).toHaveLength(1);
   });
 
   it('waits for the proposal stream to settle before allowing Apply', async () => {
@@ -1185,7 +1199,10 @@ describe('AIWorkflowModal i18n', () => {
     }]));
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
-    expect(screen.getAllByText('Cancelled')).toHaveLength(2);
+    // A cancelled tool is not counted as failed.
+    fireEvent.click(screen.getByRole('button', { name: 'Used 1 tool' }));
+    expect(screen.getByText('Cancelled')).toBeInTheDocument();
+    expect(screen.queryByText('Failed')).not.toBeInTheDocument();
   });
 
   it('makes the runs the assistant queued this person\'s, and no run of a failed or other tool', async () => {

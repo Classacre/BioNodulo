@@ -101,7 +101,11 @@ function heldPress() {
 
 const liveCard = () => screen.getByRole('region', { name: 'Proposed run: Shared analysis' });
 const settledCards = () => screen.queryAllByRole('group', { name: 'Proposed run: Shared analysis' });
-const rowStates = () => Array.from(document.querySelectorAll('.ai-step-tool-call .ai-step-state')).map(row => row.textContent);
+/** What the rows of the tools say, behind the line under each answer. */
+const rowStates = () => {
+  document.querySelectorAll('.ai-work-toggle[aria-expanded="false"]').forEach(line => fireEvent.click(line));
+  return Array.from(document.querySelectorAll('.ai-step-tool-call .ai-step-state')).map(row => row.textContent);
+};
 const savedSteps = () => (JSON.parse(localStorage.getItem('bionodulo-ai-sessions') || '[]') as Array<{
   turns: Array<{ steps?: Array<{ runProposalOutcome?: unknown }> }>;
 }>).flatMap(session => session.turns.flatMap(turn => turn.steps ?? []));

@@ -101,6 +101,12 @@ async function expectBelow(lower: Locator, upper: Locator) {
 /** The state the run tool's row shows, beside the card that says the same. */
 const rowState = (page: Page) => page.locator('.ai-step-tool-call .ai-step-state');
 
+/** Opens the line under every answer: the rows of the tools stand behind it, the card does not. */
+async function openFolds(page: Page) {
+  const closed = page.locator('.ai-drawer .ai-work-toggle[aria-expanded="false"]');
+  while (await closed.count()) await closed.first().click();
+}
+
 /** The chat in each size the editor is looked at in. */
 async function shootEach(page: Page, state: string) {
   for (const size of VIEWPORTS) {
@@ -126,6 +132,9 @@ for (const palette of ['light', 'dark'] as const) {
 
     await askForTheRun(page);
     expect(posted).toEqual([]);
+    // The card is in sight with the fold closed.
+    await expect(rowState(page)).toHaveCount(0);
+    await openFolds(page);
     await expect(rowState(page)).toHaveText('Waiting for you');
 
     const proposal = card(page);
@@ -185,6 +194,7 @@ for (const palette of ['light', 'dark'] as const) {
     const settledCard = page.getByRole('group', { name: 'Proposed run: Proposal' });
     await expect(settledCard.locator('.ai-run-proposal-status')).toHaveText('Not started: you chose Not now.');
     await expectBelow(settledCard.locator('.ai-run-proposal-status'), settledCard.locator('strong'));
+    await openFolds(page);
     await expect(rowState(page)).toHaveText('Not now');
     await expect(page.getByText('Waiting for you')).toHaveCount(0);
     await shootEach(page, `notnow-${palette}`);
@@ -194,12 +204,14 @@ for (const palette of ['light', 'dark'] as const) {
     await box.fill('Run it again');
     await box.press('Enter');
     await expect(card(page)).toBeVisible();
+    await openFolds(page);
     await expect(rowState(page).last()).toHaveText('Waiting for you');
     await page.reload();
     await expect(page.locator('.react-flow__node')).toHaveCount(workflow.nodes.length);
     if (!(await page.locator('.ai-drawer').isVisible())) await page.locator('.topbar .btn-ai').click();
     const past = page.getByRole('group', { name: 'Proposed run: Proposal' });
     await expect(past.last()).toContainText('From an earlier session: it can no longer start a run.');
+    await openFolds(page);
     await expect(rowState(page)).toHaveText(['Not now', 'From an earlier session']);
     await expect(page.getByText('Waiting for you')).toHaveCount(0);
     await shootEach(page, `past-${palette}`);
@@ -221,6 +233,7 @@ for (const palette of ['light', 'dark'] as const) {
     await expect(replaced.locator('.ai-run-proposal-status'))
       .toHaveText('Replaced by a newer proposal for this workflow: it can no longer start a run.');
     await expect(replaced.getByRole('button')).toHaveCount(0);
+    await openFolds(page);
     await expect(rowState(page)).toHaveText(['Replaced', 'Waiting for you']);
     for (const size of VIEWPORTS) {
       await resizeTo(page, size);

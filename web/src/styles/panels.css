@@ -365,6 +365,23 @@
 /* AI Chat */
 .ai-input-row { display: flex; gap: 8px; }
 .ai-input-row input { flex: 1; }
+.ai-input-box { position: relative; display: flex; flex: 1; min-width: 0; }
+.ai-input-box.has-note > input { padding-right: 32px; }
+.ai-data-note {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  color: var(--text-2);
+}
+.ai-data-note:hover { color: var(--text-link); }
+.ai-data-note:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Environment Panel */
 .env-type-tab {
@@ -538,7 +555,7 @@
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 10;
+  gap: 10px;
 }
 .ai-drawer-footer {
   padding: 12px 16px;
@@ -658,32 +675,18 @@ ol.md-list { list-style: decimal; }
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
-.ai-step-thinking,
-.ai-step-tool-call,
-.ai-step-tool-result,
+/* An answer with a line under it keeps one width while it arrives and when the line opens. */
+.ai-msg.assistant.has-work { width: 90%; }
+.ai-msg.ai-error > .ai-steps { flex: 1; }
 .ai-step-propose,
-.ai-step-commentary,
-.ai-step-status,
 .ai-step-error {
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 11px;
   line-height: 1.4;
 }
-.ai-step-thinking {
-  background: rgba(255, 193, 7, 0.08);
-  border: 1px solid rgba(255, 193, 7, 0.25);
-}
-.ai-step-tool-call {
-  background: rgba(33, 150, 243, 0.08);
-  border: 1px solid rgba(33, 150, 243, 0.25);
-}
-.ai-step-tool-result {
-  background: rgba(76, 175, 80, 0.08);
-  border: 1px solid rgba(76, 175, 80, 0.25);
-}
-.ai-step-tool-result.failed,
 .ai-step-error {
   background: rgba(220, 53, 69, 0.09);
   border: 1px solid rgba(220, 53, 69, 0.3);
@@ -692,64 +695,95 @@ ol.md-list { list-style: decimal; }
   display: flex;
   gap: 6px;
   align-items: center;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-}
-.ai-step-commentary {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-}
-.ai-step-commentary strong { font-size: 11px; }
-.ai-activity-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
   font-size: 11px;
-  color: var(--text-muted);
+  line-height: 1.4;
+  color: var(--text-2);
 }
-.ai-activity-summary .btn { margin-left: auto; }
+.ai-step-status > svg { flex: 0 0 auto; }
 .ai-step-propose {
   background: rgba(156, 39, 176, 0.08);
   border: 1px solid rgba(156, 39, 176, 0.25);
 }
-.ai-step-reply {
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
+/* The one line under an answer: what the assistant is doing, then what it used. */
+.ai-work { min-width: 0; font-size: 11px; line-height: 1.4; color: var(--text-2); }
+.ai-work-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
 }
-.ai-step-toggle {
-  background: none;
-  border: none;
-  color: var(--text-link);
-  cursor: pointer;
-  font-size: 11px;
+.ai-work-toggle {
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
+.ai-work-toggle:hover { color: var(--text); }
+.ai-work-toggle:focus-visible,
+.ai-step-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ai-work-toggle > svg,
+.ai-work-line > .ai-spinner { flex: 0 0 auto; }
+.ai-work-doing {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ai-work-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.btn.ai-work-stop { min-height: 24px; height: 24px; padding: 0 8px; font-size: 11px; color: var(--text); }
+.ai-work-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0 0 0 8px;
+  border-left: 2px solid var(--border-2);
+  overflow-wrap: anywhere;
+}
+.ai-work-caption { font-weight: 600; }
+.ai-step-reply {
+  font-size: 12px;
+  line-height: 1.5;
+}
+/* A tool as one row: its name, where it stands, how long it took. */
 .ai-step-header {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-weight: 600;
-  margin-bottom: 4px;
-  opacity: 0.85;
-}
-.ai-step-expand {
   width: 100%;
+  min-height: 24px;
+  padding: 0;
   border: 0;
+  border-radius: 4px;
   background: transparent;
   color: inherit;
-  padding: 0;
-  cursor: pointer;
+  font: inherit;
   text-align: left;
+  cursor: pointer;
 }
-.ai-step-state { margin-left: auto; opacity: 0.7; }
-/* On a light theme the tints of the steps leave that text too faint. */
-:root:not(.dark) .ai-step-state { opacity: 0.85; }
+.ai-step-header:hover { color: var(--text); }
+.ai-step-header > svg { flex: 0 0 auto; }
+.ai-step-tool-call.failed .ai-step-header > svg,
+.ai-step-tool-call.failed .ai-step-state { color: color-mix(in srgb, var(--danger-text) 70%, var(--text)); }
+.ai-step-state { margin-left: auto; white-space: nowrap; }
+.ai-step-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ai-step-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   text-transform: capitalize;
 }
 .ai-step-pre {
@@ -759,7 +793,8 @@ ol.md-list { list-style: decimal; }
   margin: 4px 0 0;
   font-size: 10px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  overflow-x: auto;
+  max-height: 220px;
+  overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -872,8 +907,6 @@ button.ai-run-proposal-step:hover { background: color-mix(in srgb, var(--accent)
 .ai-run-proposal-status { margin: 0; }
 .ai-model-badge {
   font-size: 10px;
-  opacity: 0.5;
-  margin-top: 2px;
   align-self: flex-end;
 }
 .ai-spinner {

@@ -41,8 +41,6 @@
   .inspector-run[data-stale] .inspector-run-outputs,
   .issues-section[data-kind='run'] .issue-row.is-stale,
   .workflow-stats-doi-row:not(.is-current),
-  .ai-step-state,
-  .ai-model-badge,
   .ai-session-meta
 ) { opacity: 0.85; }
 :root[data-palette="fluorescence"] .wf-tab-close:not(:hover, :focus-visible) { opacity: 0.7; }

@@ -10,6 +10,18 @@ who starts a run. What it reads of passwords is in [passwords and masking](secre
 | `bionodulo/ai/research_tools.py` | Search in literature |
 | `bionodulo/ai/llm_backend.py`, `hosted.py` | The two ways to a model |
 | `web/src/components/modals/AssistantRunProposal.tsx` | The card of a proposed run |
+| `web/src/components/modals/AssistantWork.tsx` | The line under an answer, and what is folded behind it |
+| `web/src/components/modals/AssistantDataNote.tsx` | The "i" in the message field: where a message goes |
+
+## What the chat shows
+
+An answer shows what the assistant said. Reasoning, the texts it wrote on the way, each tool (its call and answer as one row),
+status lines and the model's name stand behind one line under the answer, closed until the person opens it, also in chats saved
+earlier. While the assistant works that line says what it is doing (the tool that runs, thinking, writing the answer), and only
+that is read out by a screen reader. What the person has to act on or must know is never folded: proposed changes, proposed runs,
+errors, that an answer was stopped or interrupted, and that attachments were not sent again. As long as there is no reply, the
+last text it wrote on the way is in sight: while it works, until newer text comes, and in an answer that was stopped or failed.
+`answerParts` (`AssistantWork.tsx`) decides it: a new kind of step is folded unless it is named there.
 
 ## What it reads is not trusted
 
@@ -76,7 +88,8 @@ workflow can see them. They are listed under [limits](limits.md#the-assistant).
 ## Where it sends and fetches
 
 **To a model.** The hosted assistant goes through the website's proxy (`BIONODULO_CLOUD_API_URL`)
-with the person's sign-in, and from there to third-party AI providers on free tiers. Beside the input field a note says so
+with the person's sign-in, and from there to third-party AI providers on free tiers. An "i" at the end of the input field says so, under the pointer or the
+keyboard's focus and as its description for screen readers, and opens the privacy page's part about the AI services. It is there
 while the hosted model answers, or while the page cannot tell (`web/src/components/modals/AssistantDataNote.tsx`). A key of the person's own goes straight to the provider they chose,
 and always wins. The model library (litellm) makes no request of its own: it would fetch its
 price list and header list from `raw.githubusercontent.com`, so the app sets
