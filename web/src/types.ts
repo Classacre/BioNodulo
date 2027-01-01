@@ -252,6 +252,8 @@ export interface RunStartupStep {
   another?: true;
   /** machine: how long it had been up; image_ready: how long loading took; started: how long the machine took to start, when known. */
   seconds?: number;
+  /** Whether the person pays for it. Missing where the run keeps the rule from before, or the website is older: then nothing is said about money. */
+  charged?: boolean;
 }
 
 export interface RunStartup {

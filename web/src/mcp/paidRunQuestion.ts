@@ -1,6 +1,7 @@
 // The question before a paid run inside a chat: which machine the run gets, what
-// it costs an hour and for whom. Loaded with the first one.
+// it costs an hour, from when to when, and for whom. Loaded with the first one.
 import i18n from '../i18n';
+import '../i18n/locales/en-surfaces/cloudCharge';
 import '../i18n/locales/en-surfaces/paidRun';
 import type { DialogOptions } from '../state/dialogs';
 import type { PaidRunReview } from './cloudRuntime';
@@ -14,7 +15,7 @@ export function paidRunQuestion({ workflowId, teamId, remaining, creditsPerHour,
     message: [
       i18n.t('paidRun.machine', { workflow: workflowId, machine, team: teamId }),
       ...(requested ? [i18n.t('paidRun.larger', { need: size(requested), machine })] : []),
-      i18n.t('paidRun.rate', { credits: amount(creditsPerHour), remaining: amount(remaining) }),
+      i18n.t('paidRun.rate', { credits: amount(creditsPerHour), remaining: amount(remaining), rule: i18n.t('cloudCharge.rule') }),
     ].join(' '),
     confirmLabel: i18n.t('paidRun.confirm'),
     cancelLabel: i18n.t('common.cancel'),

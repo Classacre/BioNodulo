@@ -19,6 +19,7 @@ import { isBlankValue } from '../../utils/paramValidation';
 import { coerceWorkflowParameterInput } from '../../utils/workflowParameters';
 import { logError } from '../../state/logging';
 import Dialog from '../ui/Dialog';
+import '../../i18n/locales/en-surfaces/cloudCharge';
 import '../../i18n/locales/en-surfaces/batchSampleSheet';
 
 export interface SampleSheetRun {
@@ -205,7 +206,7 @@ function runsOf(
   });
 }
 
-/** The machine every row runs on in the cloud and what it costs while it runs. A rate, not a total: nobody knows how long a run takes. */
+/** The machine every row runs on in the cloud, what it costs an hour and from when to when. A rate, not a total: nobody knows how long a run takes. */
 function SheetMachine({ count }: { count: number }) {
   const { t } = useTranslation();
   const spec = useAtomValue(computeSpecAtom);
@@ -215,7 +216,8 @@ function SheetMachine({ count }: { count: number }) {
     <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12 }}>
       {t('batchSampleSheet.machine', {
         count, machine: specLabel(spec, rates), each: each.toLocaleString(), all: (each * count).toLocaleString(),
-      })}
+      })}{' '}
+      {t(count === 1 ? 'cloudCharge.rule' : 'cloudCharge.ruleEach')}
     </p>
   );
 }

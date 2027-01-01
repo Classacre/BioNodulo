@@ -96,6 +96,16 @@ describe('choosing a machine', () => {
     expect(note()).toBe('');
   });
 
+  it('says from when to when a machine is paid for, in both languages', async () => {
+    answer(estimate('team'));
+    await open();
+    expect(screen.getByText('You pay by the second from the moment your machine has started until it is switched off, also when you cancel. Looking for a machine is free.'))
+      .toBeInTheDocument();
+    await act(() => setLanguage('es'));
+    expect(screen.getByText(/^Pagas por segundo desde que tu máquina ha arrancado hasta que se apaga, también si cancelas\. Buscar una máquina es gratis\.$/))
+      .toBeInTheDocument();
+  });
+
   it('offers the machines of the free plan only', async () => {
     store.set(cloudAccountAtom, { plan: 'free', credits: { remaining: 1, total: 1 } });
     answer(estimate('free'));

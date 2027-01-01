@@ -24,6 +24,7 @@ import {
   type ComputeSpec,
 } from '../../utils/computeSpec';
 import type { NodeMetadata } from '../../types';
+import '../../i18n/locales/en-surfaces/cloudCharge';
 import '../../i18n/locales/en-surfaces/compute';
 
 interface ComputePanelProps {
@@ -201,6 +202,7 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
           </div>
           {/* Always there, so that a screen reader hears it when it changes. */}
           <div role="status" style={note ? { marginTop: 8, fontSize: 12, textWrap: 'balance' } : undefined}>{note}</div>
+          <div style={{ marginTop: 8, fontSize: 12, color: 'var(--muted)' }}>{t('cloudCharge.rule')}</div>
         </div>
 
         {/* GPU count first: 0 = a CPU machine, 1-4 = A10 workers with sliders. */}

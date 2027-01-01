@@ -185,6 +185,7 @@ describe('BatchSampleSheetModal i18n', () => {
 describe('the machine of the rows', () => {
   const answered = vi.fn();
   const machineLine = () => screen.queryByText(/credits per hour|créditos por hora/)?.textContent;
+  const RULE = 'also when you cancel. Looking for a machine is free.';
 
   async function open(language: string, rows: number, editorMode = true) {
     const { default: BatchSampleSheetModal } = await import('../components/modals/BatchSampleSheetModal');
@@ -224,19 +225,22 @@ describe('the machine of the rows', () => {
 
   it('says what one run and all of them cost per hour, and follows a change of the machine', async () => {
     const { choose } = await open('en', 3);
-    expect(machineLine()).toBe('Machine for each run: 2 vCPU / 16 GB, 11 credits per hour. If all 3 run at once: 33 credits per hour.');
+    const each = `For each run you pay by the second from the moment its machine has started until it is switched off, ${RULE}`;
+    expect(machineLine()).toBe(`Machine for each run: 2 vCPU / 16 GB, 11 credits per hour. If all 3 run at once: 33 credits per hour. ${each}`);
     choose(8, 64);
-    expect(machineLine()).toBe('Machine for each run: 8 vCPU / 64 GB, 45 credits per hour. If all 3 run at once: 135 credits per hour.');
+    expect(machineLine()).toBe(`Machine for each run: 8 vCPU / 64 GB, 45 credits per hour. If all 3 run at once: 135 credits per hour. ${each}`);
   });
 
   it('says it in Spanish', async () => {
     await open('es', 3);
-    expect(machineLine()).toBe('Máquina para cada ejecución: 2 vCPU / 16 GB, 11 créditos por hora. Si las 3 se ejecutan a la vez: 33 créditos por hora.');
+    expect(machineLine()).toBe('Máquina para cada ejecución: 2 vCPU / 16 GB, 11 créditos por hora. Si las 3 se ejecutan a la vez: 33 créditos por hora. '
+      + 'Por cada ejecución pagas por segundo desde que su máquina ha arrancado hasta que se apaga, también si cancelas. Buscar una máquina es gratis.');
   });
 
   it('names one rate for one row, and none before the sheet has rows', async () => {
     await open('en', 1);
-    expect(machineLine()).toBe('Machine for the run: 2 vCPU / 16 GB, 11 credits per hour.');
+    expect(machineLine()).toBe('Machine for the run: 2 vCPU / 16 GB, 11 credits per hour. '
+      + `You pay by the second from the moment your machine has started until it is switched off, ${RULE}`);
     fireEvent.change(document.querySelector('textarea')!, { target: { value: 'sample,threads' } });
     expect(machineLine()).toBeUndefined();
   });

@@ -23,16 +23,22 @@ const CODES: ReadonlySet<unknown> = new Set<RunStartupStep['code']>([
   'sent', 'looking', 'trying', 'waiting', 'machine', 'image', 'image_ready', 'guard', 'worker', 'lost', 'started',
 ]);
 const PROVIDERS = new Map<unknown, string>([['oci', 'Oracle Cloud'], ['aws', 'AWS']]);
+/** The steps of the search for a machine. */
+const SEARCH: ReadonlySet<RunStartupStep['code']> = new Set(['looking', 'trying', 'waiting']);
+/** The website charges no more of a start than this (MAX_START_SECONDS in its lib/jobs/startup-record.ts); `tookCapped` names it in minutes. */
+const MOST_CHARGED_SECONDS = 600;
 
 /**
  * The start as an answer that came just now tells it, with the steps this editor
- * knows; undefined without one, as from a website older than they are.
+ * knows; undefined without one, as from a website older than they are. Only an
+ * answer with `chargedSeconds` is about a run whose search is free: a run from
+ * before that rule is charged for it in part.
  */
 export function readStartup(value: unknown): RunStartup | undefined {
-  const { steps: raw, waited, now } = (value ?? {}) as { steps?: unknown; waited?: unknown; now?: unknown };
+  const { steps: raw, waited, now, chargedSeconds } = (value ?? {}) as Partial<Record<'steps' | 'waited' | 'now' | 'chargedSeconds', unknown>>;
   const steps = (Array.isArray(raw) ? raw : []).filter((step): step is RunStartupStep => (
     CODES.has(step?.code) && Number.isFinite(Date.parse(step.at))
-  ));
+  )).map(step => (typeof chargedSeconds === 'number' && SEARCH.has(step.code) ? { ...step, charged: false } : step));
   if (steps.length === 0) return undefined;
   const clockAhead = Date.now() - Date.parse(String(now));
   return {
@@ -52,8 +58,11 @@ export function presentStep(run: Pick<RunRecord, 'status' | 'startup'>): RunStar
   return isActiveRun(run) && last?.code !== 'started' ? last : undefined;
 }
 
-/** What a step says, in the person's language. */
+/** What a step says, in the person's language, and whether it costs something, as far as the website says that. */
 export function startupStepText(step: RunStartupStep, t: TFunction, locale?: string): string {
+  const { charged } = step;
+  const searching = (text: string) => (charged === false ? `${text} ${t('runStartup.searchFree')}` : text);
+  const looking = () => t(charged === false ? 'runStartup.lookingFree' : 'runStartup.looking');
   const provider = PROVIDERS.get(step.provider);
   const place = provider && (step.region ? `${provider}, ${step.region}` : provider);
   const time = typeof step.seconds === 'number' && step.seconds >= 0 ? formatDuration(step.seconds * 1000, locale) : undefined;
@@ -61,15 +70,18 @@ export function startupStepText(step: RunStartupStep, t: TFunction, locale?: str
     case 'sent':
       return t('runStartup.sent');
     case 'looking':
-      return t('runStartup.looking');
+      return looking();
     case 'trying':
-      return place ? t('runStartup.trying', { place }) : t('runStartup.looking');
+      return place ? searching(t('runStartup.trying', { place })) : looking();
     case 'waiting':
-      return t('runStartup.waiting');
+      return searching(t('runStartup.waiting'));
     case 'machine': {
       const which = step.again ? 'newMachine' : step.another ? 'anotherMachine' : 'machine';
-      const ready = place ? t(`runStartup.${which}At`, { place }) : t(`runStartup.${which}`);
-      return time ? `${ready} ${t('runStartup.startedAgo', { time })}` : ready;
+      return [
+        place ? t(`runStartup.${which}At`, { place }) : t(`runStartup.${which}`),
+        ...(time ? [t('runStartup.startedAgo', { time })] : []),
+        ...(charged === undefined ? [] : [t(charged ? 'runStartup.startCharged' : 'runStartup.startFree')]),
+      ].join(' ');
     }
     case 'image':
       return t('runStartup.image');
@@ -80,10 +92,15 @@ export function startupStepText(step: RunStartupStep, t: TFunction, locale?: str
     case 'worker':
       return t('runStartup.worker');
     case 'lost':
-      return t('runStartup.lost');
-    case 'started':
-      if (step.again) return t('runStartup.goesOn');
-      return time ? t('runStartup.startedIn', { time }) : t('runStartup.started');
+      return t(charged === false ? 'runStartup.lostFree' : 'runStartup.lost');
+    case 'started': {
+      const begins = t(step.again ? 'runStartup.goesOn' : 'runStartup.started');
+      // A run that goes on from before this rule says nothing about its wait.
+      if (charged === undefined) return time && !step.again ? `${begins} ${t('runStartup.tookTime', { time })}` : begins;
+      if (!charged) return `${begins} ${t(step.again ? 'runStartup.waitFree' : 'runStartup.startFree')}`;
+      const took = time && t((step.seconds ?? 0) > MOST_CHARGED_SECONDS ? 'runStartup.tookCapped' : 'runStartup.tookCharged', { time });
+      return [begins, took, step.again && t('runStartup.waitFree')].filter(Boolean).join(' ');
+    }
   }
 }
 

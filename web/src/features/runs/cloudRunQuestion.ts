@@ -1,6 +1,6 @@
 // The one question before the desktop app runs a workflow in the cloud: which
-// files leave this computer, on which machine the run goes and what it costs
-// while it runs, which passwords go along and which stored keys do not. Asked before the first byte is
+// files leave this computer, on which machine the run goes and from when to when
+// it is paid for, which passwords go along and which stored keys do not. Asked before the first byte is
 // sent. A run that names no file and no stored key of this computer and holds no password is not
 // asked about: the press was the answer. And what the message of such a run says
 // of where it is found later. Loaded with the first run in the cloud.
@@ -9,6 +9,7 @@ import type { RunCompute } from '@bionodulo/contract';
 import { getDefaultStore } from 'jotai';
 import { createElement } from 'react';
 import i18n from '../../i18n';
+import '../../i18n/locales/en-surfaces/cloudCharge';
 import '../../i18n/locales/en-surfaces/cloudRunQuestion';
 import { cloudConfigAtom, computeSpecAtom } from '../../state/appAtoms';
 import { confirmDialog } from '../../state/dialogs';
@@ -136,9 +137,9 @@ export async function askBeforeCloudRun(
       files: named(files.map(file => i18n.t('cloudRunQuestion.file', { path: file.path.trim(), size: size(file.size) }))),
       size: size(files.reduce((sum, file) => sum + file.size, 0)),
     })] : []),
-    i18n.t('cloudRunQuestion.machine', {
+    `${i18n.t('cloudRunQuestion.machine', {
       machine: specLabel(spec, rates), each: specCreditsPerHour(spec, rates).toLocaleString(i18n.language),
-    }),
+    })} ${i18n.t('cloudCharge.rule')}`,
     i18n.t(files.length > 0 ? 'cloudRunQuestion.storedWithPaths' : 'cloudRunQuestion.stored'),
     ...(passwords.length > 0
       ? [i18n.t('cloudRunQuestion.password', { count: passwords.length, places: named(passwords) })] : []),

@@ -161,11 +161,20 @@ class RunSizingTests(unittest.IsolatedAsyncioTestCase):
 
     def test_the_submit_description_shows_sizes_and_the_input_shape(self):
         doc = server.submit_run.__doc__
-        self.assertIn("extreme 64/1024", doc)
+        self.assertIn("extreme 128/1024", doc)
         self.assertIn('"uploadKey"', doc)
         # The key is the text the workflow holds, which the worker replaces; never an address of the input.
         self.assertIn("the exact text the step or", doc)
         self.assertNotRegex(doc, r"<node id>\.<")
+
+    def test_the_descriptions_say_from_when_to_when_a_run_is_charged(self):
+        estimate = " ".join(server.estimate_run_cost.__doc__.split())
+        # The words of the website's price list (CHARGE_RULE_SHORT in its lib/pricing.ts).
+        self.assertIn(
+            "You pay by the second from the moment your machine has started until it is switched off, "
+            "also when you cancel. Looking for a machine is free.", estimate)
+        self.assertIn("also when it is cancelled", " ".join(server.submit_run.__doc__.split()))
+        self.assertIn("before there is a machine it costs nothing", " ".join(server.cancel_run.__doc__.split()))
 
 
 if __name__ == "__main__":

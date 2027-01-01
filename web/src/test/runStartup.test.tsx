@@ -200,6 +200,57 @@ describe('the start of a cloud run in the console', () => {
     ]);
   });
 
+  it('says what is free and what is charged of a run whose search is free, in both languages', async () => {
+    const paid = (steps: RunStartupStep[]) => ({ startup: { steps, chargedSeconds: 0 } });
+    const charged = (step: RunStartupStep): RunStartupStep => ({ ...step, charged: true });
+    const [machine, ...loading] = MACHINE;
+    const steps: RunStartupStep[] = [
+      ...SEARCH, { code: 'waiting', at: at(60) }, charged(machine), ...loading,
+      { code: 'lost', at: at(200), charged: false }, charged({ ...machine, at: at(300), another: true }), charged({ ...STARTED, at: at(400) }),
+      // Lost at work, and after Continue.
+      { code: 'machine', at: at(500), again: true, charged: false }, { code: 'started', at: at(600), again: true, charged: false },
+      { code: 'sent', at: at(700) }, charged({ code: 'machine', at: at(800), again: true }), charged({ code: 'started', at: at(1500), again: true, seconds: 700 }),
+    ];
+    const told = async () => {
+      vi.setSystemTime(START + 1_600_000);
+      answer({ status: 'running', ...paid(steps) });
+      follow();
+      await poll(0);
+      const said = lines().filter(line => !/runner is up|ejecutor en la nube/.test(line));
+      pollers.current.get('run-a')!();
+      return said;
+    };
+    const english = await told();
+    expect([...english.slice(0, 6), ...english.slice(9)]).toEqual([
+      'Your run was sent to the cloud service.',
+      'Looking for a machine. This is free.',
+      'Trying Oracle Cloud, us-ashburn-1. Looking for a machine is free.',
+      'No machine is available right now. Trying again. Looking for a machine is free.',
+      'Your machine is ready at Oracle Cloud, us-ashburn-1. It started 1 min 10 s ago. Its start-up is charged from that moment on.',
+      'Loading the BioNodulo worker onto the machine.',
+      'The machine was lost before it began to work, so you pay nothing for it. Looking for another one.',
+      'Another machine is ready at Oracle Cloud, us-ashburn-1. It started 1 min 10 s ago. Its start-up is charged from that moment on.',
+      'The run has started. The machine took 3 min 15 s to start, which is charged.',
+      'A new machine is ready. Its start-up is free.',
+      'The new machine goes on with the run. The wait for it was free.',
+      'Your run was sent to the cloud service.',
+      'A new machine is ready. Its start-up is charged from that moment on.',
+      'The new machine goes on with the run. The machine took 11 min 40 s to start, of which 10 minutes are charged. The wait for it was free.',
+    ]);
+    setLogs([]);
+    await setLanguage('es');
+    const spanish = await told();
+    expect(spanish).toHaveLength(english.length);
+    expect(spanish).toContain('Probando Oracle Cloud, us-ashburn-1. Buscar una máquina es gratis.');
+    expect(spanish).toContain('La ejecución ha empezado. La máquina tardó 3 min 15 s en arrancar, y eso se cobra.');
+  });
+
+  it('calls a search free only when the website says that the run has that rule', () => {
+    const search = (answered: Record<string, unknown>) => readStartup({ steps: SEARCH, ...answered })!.steps.map(({ charged }) => charged);
+    expect(search({ chargedSeconds: 0 })).toEqual([undefined, false, false]);
+    expect(search({})).toEqual([undefined, undefined, undefined]);
+  });
+
   it('says what it said before when the website names no steps', async () => {
     answer();
     follow();

@@ -165,7 +165,7 @@ async def get_credit_balance() -> Any:
 @_cloud_registration(mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True}))
 @_guard
 async def get_credit_usage() -> Any:
-    """Get the team's detailed credit usage / consumption ledger."""
+    """Get the team's credit ledger: runs, stored files, data sent out, grants and top-ups."""
     return await _cloud_client().get("/api/billing/usage")
 
 
@@ -222,7 +222,9 @@ async def estimate_run_cost(
     lists them all, cheapest first. Also returns the plan's limits and the
     rates every price is computed from. Size the machine with vcpu and ram_gb,
     or resource_profile "gpu" for a GPU worker; with no size the estimate is
-    for 2 vCPU / 16 GB.
+    for 2 vCPU / 16 GB. This is a rate, not a prediction of the total. You pay
+    by the second from the moment your machine has started until it is switched
+    off, also when you cancel. Looking for a machine is free.
 
     Args:
         vcpu: Virtual CPUs needed, up to 128 (with ram_gb).
@@ -274,7 +276,9 @@ async def get_run_status(run_id: str) -> Any:
     """Get a run's current status snapshot.
 
     Returns id, status, recent logs, errorMessage (if failed), outputLocation,
-    durationMs, creditsUsed, createdAt and completedAt. Passwords, tokens and
+    durationMs, creditsUsed, createdAt and completedAt. While a run waits for
+    its machine, `startup` says how far that is; `charged` on its steps says
+    whether the start-up of that machine is paid for. Passwords, tokens and
     keys in the logs read ***.
 
     Args:
@@ -369,7 +373,8 @@ async def submit_run(
     with no size the run gets 2 vCPU / 16 GB. The run gets, and is charged for,
     the smallest machine that covers the size: `machine` in the answer names
     it, and `notice` says when it is larger than asked for (tell the user).
-    estimate_run_cost shows it before the run.
+    estimate_run_cost shows it before the run. A run is charged until its
+    machine is switched off, also when it is cancelled.
 
     Args:
         workflow_id: Id of a saved workflow (see list_workflows).
@@ -403,6 +408,10 @@ async def submit_run(
 @_guard
 async def cancel_run(run_id: str) -> Any:
     """Cancel a queued or running cloud run.
+
+    The run is charged up to the cancel and until its machine has stopped, also
+    while the machine is still starting; before there is a machine it costs
+    nothing.
 
     Args:
         run_id: The run id to cancel.
