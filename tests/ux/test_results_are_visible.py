@@ -118,6 +118,39 @@ def test_the_start_of_a_large_file_can_be_read_alone(client: TestClient) -> None
     assert response.headers["content-range"] == f"bytes 0-9/{len(TABLE)}"
 
 
+def test_a_picture_that_changes_while_it_is_sent_comes_whole(client: TestClient, tmp_path: Path) -> None:
+    """A run writes its workflow into its pictures when it ends, which is when the editor asks for them."""
+    picture = tmp_path / "ws" / "runs" / "r" / "n" / "plot.png"
+    before, after = b"\x89PNG\r\n\x1a\n" + b"a" * 1000, b"\x89PNG\r\n\x1a\n" + b"b" * 3000
+    picture.write_bytes(before)
+    told: dict[str, str] = {}
+    sent = bytearray()
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: Any) -> None:
+        if message["type"] == "http.response.start":
+            told.update({name.decode().lower(): value.decode() for name, value in message["headers"]})
+            replacement = picture.with_name("part")
+            replacement.write_bytes(after)
+            replacement.replace(picture)
+        elif message["type"] == "http.response.body":
+            sent.extend(message.get("body", b""))
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "http",
+        "path": "/api/previews/r/n", "raw_path": b"/api/previews/r/n", "query_string": b"path=runs/r/n/plot.png",
+        "root_path": "", "headers": [(b"host", b"testserver")], "client": ("127.0.0.1", 1), "server": ("testserver", 80),
+    }
+    asyncio.run(client.app(scope, receive, send))
+
+    assert picture.read_bytes() == after
+    assert bytes(sent) == before
+    assert told["content-length"] == str(len(before))
+    assert told["content-disposition"] == 'inline; filename="plot.png"'
+
+
 def test_a_wrong_column_names_the_columns_the_table_has(builtin_registry: Any, tmp_path: Path) -> None:
     table = tmp_path / "genes.tsv"
     table.write_text(TABLE, encoding="utf-8")

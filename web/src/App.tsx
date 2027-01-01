@@ -33,6 +33,7 @@ import { CloudLogPersistence } from './features/runs/CloudLogPersistence';
 import { QueueModeRunner } from './features/runs/QueueModeRunner';
 import { useRunControls } from './features/runs/useRunControls';
 import { useTemplateActions } from './features/templates/useTemplateActions';
+import { useFollowSaved } from './features/workflow/useFollowSaved';
 import { useWorkflowSnapshot } from './features/workflow/useWorkflowSnapshot';
 import { cloudLogStorageKey } from './hooks/cloud/useCloudLogStorage';
 import { useClerkAuth } from './hooks/cloud/useClerkAuth';
@@ -126,6 +127,9 @@ export default function App() {
   const mcpHost = useMcpHostBridge({
     activeWorkflow: workflow, cloudRestored: tabs.cloudRestored, cloudSaveStates: tabs.cloudSaveStates,
     teamId: cloudConfig?.team?.id, openCloudWorkflow, cloudRuns, t,
+  });
+  useFollowSaved({
+    rows: tabs.cloudRows, restored: tabs.cloudRestored, member, id: workflow.id, workflows: tabsNow.workflowsRef, readRuns: mcpHost.readRuns ?? cloudRuns.takeStartedElsewhere,
   });
   // Node titles and types for the console and the Runs panel, from every node
   // of every open tab: rebuilt only when a name changes, not on every edit.

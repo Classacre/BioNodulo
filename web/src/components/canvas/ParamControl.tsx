@@ -154,14 +154,15 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
   const errorNote = error ? <span className="bio-field-error" id={errorId}>{errorMessage(error)}</span>
     : hint ? <span className="bio-field-hint" id={hintId}>{hint}</span> : null;
   const ownRow = labelOnOwnRow(pKey, spec) ? look.block : undefined;
-  // In the inspector, where Enter keeps the caret in the field, Ctrl+Z takes
-  // back the workflow's last change unless the field holds an edit of its own
-  // (canvas.undo reads the mark).
+  // A field that holds an edit its step has not taken over is marked: in the
+  // inspector, where Enter keeps the caret in the field, Ctrl+Z then leaves the
+  // workflow alone (canvas.undo), and a newer state of the workflow waits
+  // (followSaved.ts).
   const field = (control: ReactNode, modifier?: string) => (
     <>
       <label
         className={modifier ? `${look.field} ${modifier}` : look.field}
-        data-pending={variant === 'inspector' && pending ? '' : undefined}
+        data-pending={pending ? '' : undefined}
       >
         <span className={look.label}>{label}</span>
         {!secret ? control : (
@@ -276,8 +277,6 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
       if (freeText && typeof next === 'string') next = isBlankValue(next) ? undefined : namesIn(next);
       else if (next === '' && optional && spec.default !== '') next = undefined;
       showError(target, null);
-      // Without the empty lines, which the stored value does not have.
-      setLocal(severalText(next ?? spec.default, paths));
       commit(next);
     };
     const box = (

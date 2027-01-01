@@ -135,6 +135,29 @@ describe('a number field', () => {
   });
 });
 
+describe('the mark of an edit that is not taken over yet', () => {
+  const pending = () => document.querySelector('[data-pending]') !== null;
+  const adapter: InputSpec = { type: 'STRING' };
+  it.each<[string, InputSpec, unknown, string, string]>([
+    ['a number written otherwise', { type: 'INT', default: 4 }, 4, '4.0', '4'],
+    ['a number with a zero before it', { type: 'INT', default: 4 }, undefined, '04', '4'],
+    ['a text typed and deleted again', adapter, undefined, '', ''],
+    ['a list with an empty line', { type: 'STRING', multiple: true }, 'a', 'a\n', 'a'],
+  ])('goes with Enter or a click elsewhere also when the stored value stays: %s', (_what, spec, value, text, shown) => {
+    for (const variant of ['node', 'inspector'] as const) {
+      const { field } = control(spec, { value, optional: true, variant });
+      type(field, 'x');
+      expect(pending()).toBe(true);
+      fireEvent.change(field, { target: { value: text } });
+      if (field instanceof HTMLInputElement) fireEvent.keyDown(field, { key: 'Enter' });
+      else fireEvent.blur(field);
+      expect(pending()).toBe(false);
+      expect(field).toHaveValue(shown);
+      cleanup();
+    }
+  });
+});
+
 describe('labels and choices', () => {
   it('reads a raw key as words and keeps a label the catalogue gives', () => {
     control({ type: 'STRING' }, { pKey: 'qualified_quality_phred' });

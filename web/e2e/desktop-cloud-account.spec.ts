@@ -128,7 +128,7 @@ test('Run on cloud asks before a file leaves this computer, and Cancel sends not
   await runOnCloud(page);
   const question = page.getByRole('dialog', { name: "Run 'Trim and QC' on BioNodulo Cloud?" });
   await expect(question).toContainText("This file is uploaded to your team's cloud files: data/reads.fastq.gz (");
-  await expect(question).toContainText('Machine: 2 vCPU / 16 GB, 11 credits per hour.');
+  await expect(question).toContainText('Machine: 2 vCPU / 16 GB, 11 credits per hour. You pay by the second from the moment your machine has started');
   expect(ofACloudRun(editor)).toEqual([]);
   await question.getByRole('button', { name: 'Cancel' }).click();
   await expect(question).toHaveCount(0);
@@ -137,7 +137,7 @@ test('Run on cloud asks before a file leaves this computer, and Cancel sends not
   expect(ofACloudRun(editor)).toEqual([]);
 });
 
-test('a run in the cloud goes from the question to its results in the workspace', async ({ editorHost, page }) => {
+test('a run in the cloud goes from the question to its results in the workspace', async ({ editorHost, page }, testInfo) => {
   const saved: unknown[] = [];
   editorHost.api({
     '/workspace/cloud-upload': { transfer_id: 'up', total: 2 },
@@ -151,11 +151,13 @@ test('a run in the cloud goes from the question to its results in the workspace'
     'POST /api/workflows': { success: true, data: { id: 'row-1', createdAt: '2026-12-20T10:00:00.000Z', updatedAt: '2026-12-20T10:00:00.000Z' } },
     'POST /api/runs': { success: true, data: { runId: RUN, status: 'queued' } },
     [`GET /api/runs/${RUN}`]: {
-      id: RUN, workflowId: 'row-1', status: 'completed', logs: '', logsLength: 0, mine: true, workflowContext: null, createdAt: null,
+      id: RUN, workflowId: 'row-1', status: 'completed', logs: '', logsLength: 0, mine: true,
+      workflowContext: { schemaVersion: 1, workflowName: 'Trim and QC', executionNodeIds: ['reads'] }, createdAt: null,
       errorMessage: null, completedAt: '2026-12-20T10:02:00.000Z', durationMs: 1000, creditsUsed: 1, outputLocation: null,
     },
     [`GET /api/runs/${RUN}/events`]: { success: true, data: { events: [] } },
-    [`GET /api/runs/${RUN}/outputs`]: { success: true, data: { outputs: [REPORT] } },
+    [`GET /api/runs/${RUN}/outputs`]: { success: true, data: { outputs: [REPORT, { ...REPORT, key: `t1/${RUN}/reads/counts.tsv`, name: 'counts.tsv', size: 23 }] } },
+    [`GET /api/runs/${RUN}/outputs/start`]: { success: true, data: { kind: 'text', text: 'gene\tcount\nTP53\t12\nMYC\t9\n', cut: false, size: 23 } },
   });
   await runOnCloud(page);
   await page.getByRole('button', { name: 'Upload and run' }).click();
@@ -166,6 +168,11 @@ test('a run in the cloud goes from the question to its results in the workspace'
   expect(submitted?.postDataJSON()).toMatchObject({
     workflowId: 'row-1', inputs: { artifacts: { 'data/reads.fastq.gz': { uploadKey: 'uploads/t1/9f__reads.fastq.gz', kind: 'file' } } },
   });
+
+  // Its table stands on the step that made it, as after a run on this computer.
+  const step = page.locator('.bio-node[data-node-id="reads"]');
+  await expect(step.getByRole('cell', { name: 'TP53' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('desktop-cloud-results.png') });
 
   await toggleHistory(page);
   await page.getByRole('button', { name: /Download report\.html/ }).click();

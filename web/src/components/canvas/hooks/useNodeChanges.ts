@@ -23,6 +23,10 @@ import type { SubgraphView } from './useSubgraphView';
 // as one step once the keys go quiet.
 const NUDGE_COMMIT_DELAY_MS = 250;
 
+let nudgeWaits = false;
+/** Whether nodes were moved with the arrow keys and their places are not in the workflow yet. */
+export const nudgeIsWaiting = (): boolean => nudgeWaits;
+
 export interface HelperLineState {
   horizontal?: number;
   vertical?: number;
@@ -158,6 +162,7 @@ export function useNodeChanges({
     if (nudgeTimerRef.current !== null) {
       window.clearTimeout(nudgeTimerRef.current);
       nudgeTimerRef.current = null;
+      nudgeWaits = false;
     }
   }, []);
   useEffect(() => cancelNudgeCommit, [cancelNudgeCommit]);
@@ -200,8 +205,9 @@ export function useNodeChanges({
     if (nudged.length) {
       for (const change of nudged) movingRef.current.add(change.id);
       cancelNudgeCommit();
+      nudgeWaits = true;
       nudgeTimerRef.current = window.setTimeout(() => {
-        nudgeTimerRef.current = null;
+        cancelNudgeCommit();
         commitLivePositionsRef.current();
       }, NUDGE_COMMIT_DELAY_MS);
     }

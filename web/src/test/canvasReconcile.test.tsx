@@ -6,6 +6,7 @@ import type { Edge as RFEdge, Node as RFNode } from '@xyflow/react';
 import { setLanguage } from '../i18n';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { getHelperLines } from '../components/canvas/helperLineCalc';
+import { canvasGesture } from '../components/canvas/hooks/canvasResizeWatch';
 // The canvas loads the node log on first use. Under load that takes longer than the second a case waits for it.
 import '../components/canvas/NodeLogsPopover';
 import { workflowDocuments } from '../features/workflow/documents';
@@ -256,8 +257,11 @@ describe('canvas reconcile', () => {
     fireEvent.keyDown(element, { key: 'ArrowRight' });
     await waitFor(() => expect(rfNode('a')?.position.x).toBe(5));
     expect(onNodesChange).not.toHaveBeenCalled();
+    // Until then a newer state of the workflow waits for it, as for a drag.
+    expect(canvasGesture()).toBe(true);
 
     act(() => workflowDocuments.announceLeave());
+    expect(canvasGesture()).toBe(false);
     expect(onNodesChange).toHaveBeenCalledTimes(1);
     expect(onNodesChange.mock.calls[0][0][0].position).toEqual([5, 0]);
     expect(onPushHistory).toHaveBeenCalledTimes(1);

@@ -20,7 +20,8 @@ interface TitleEdit {
   where: TitleSurface;
 }
 
-const editingTitleAtom = atom<TitleEdit | null>(null);
+/** The title that is a field now, if one is. */
+export const editingTitleAtom = atom<TitleEdit | null>(null);
 
 /** Turn the title of node (or group frame) `nodeId` into a field, on the canvas or in the inspector. */
 export function startTitleEdit(nodeId: string, where: TitleSurface = 'canvas'): void {

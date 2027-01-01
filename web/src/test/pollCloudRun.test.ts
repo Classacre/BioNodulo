@@ -3,10 +3,13 @@ import type { RunRecord } from '../types';
 import type { RunSnapshot } from '@bionodulo/contract';
 import { createCloudRunPoller } from '../features/runs/pollCloudRun';
 import i18n from '../i18n';
+import { installMcpRuntime, type McpCloudRuntime } from '../mcp/runtime';
 
-const { getCloudRunForPolling } = vi.hoisted(() => ({ getCloudRunForPolling: vi.fn() }));
+const { call, getCloudOutputPreview, getCloudRunForPolling } = vi.hoisted(() => ({ call: vi.fn(), getCloudOutputPreview: vi.fn(), getCloudRunForPolling: vi.fn() }));
 vi.mock('../api/website', async importOriginal => ({
   ...await importOriginal<typeof import('../api/website')>(),
+  call,
+  getCloudOutputPreview,
   getCloudRunForPolling,
   // The event log of a worker older than step events: the run is followed by its log text.
   getRunEventPage: async () => ({ events: [] }),
@@ -19,7 +22,7 @@ function snapshot(patch: Partial<RunSnapshot> = {}): RunSnapshot {
     createdAt: '2026-10-23T04:49:35Z', errorMessage: null, completedAt: null,
     durationMs: null, creditsUsed: null, outputLocation: null, ...patch };
 }
-function setup() {
+function setup(team = 'team-a') {
   const fetchSnapshot = getCloudRunForPolling;
   fetchSnapshot.mockReset();
   fetchSnapshot.mockResolvedValue(snapshot());
@@ -30,13 +33,13 @@ function setup() {
   const addLog = vi.fn();
   const t = i18n.getFixedT('en');
   const poll = createCloudRunPoller({ cloudRunPollGeneration, cloudRunPollers,
-    setLogs: vi.fn(), updateRun, addLog, t, teamId: 'team-a' });
+    setLogs: vi.fn(), updateRun, addLog, t, teamId: team || undefined });
   const stop = () => { for (const cancel of cloudRunPollers.current.values()) cancel(); cloudRunPollers.current.clear(); };
   return { poll, fetchSnapshot, record, updateRun, addLog, cloudRunPollers, cloudRunPollGeneration, stop };
 }
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(initialTime); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false); });
-afterEach(() => { vi.clearAllTimers(); vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => { installMcpRuntime(undefined); vi.clearAllTimers(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe('cloud-run monitoring', () => {
   it('warns immediately for a restored old queued run using server time, without changing its outcome', async () => {
@@ -120,6 +123,27 @@ describe('cloud-run monitoring', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(s.updateRun).not.toHaveBeenCalled(); expect(s.addLog).not.toHaveBeenCalled();
     expect(s.record.status).toBe('running');
+    s.stop();
+  });
+
+  // Without it every result of a run stands on its step as "not checked".
+  it.each([
+    ['a browser', false, 'team-a'], ['a chat, where no bytes travel', true, 'team-a'], ['the desktop app, which names no team', false, ''],
+  ])('reads the workflow a finished run executed in %s', async (_where, chat, team) => {
+    const key = 'team-a/run-a/ro-crate/workflow/bionodulo-workflow.json';
+    const workflow = JSON.stringify({ nodes: [{ id: 'first', type: 'input_file', params: {} }], edges: [] });
+    if (chat) installMcpRuntime({} as McpCloudRuntime);
+    getCloudOutputPreview.mockReset().mockResolvedValue({ text: async () => workflow });
+    call.mockReset().mockImplementation(async (path: string) => (path.endsWith('/outputs')
+      ? { outputs: [{ key, name: 'bionodulo-workflow.json', size: workflow.length, url: 'https://outputs.example.test/workflow' }] }
+      : { kind: 'text', text: workflow, cut: false, size: workflow.length }));
+    const s = setup(team);
+    s.fetchSnapshot.mockResolvedValue(snapshot({ status: 'completed', completedAt: '2026-10-23T05:00:00Z' }));
+    s.poll('run-a');
+    await vi.waitFor(() => expect(s.record.cloud_preview_graph?.nodes).toEqual([{ id: 'first', type: 'input_file' }]));
+    expect(getCloudOutputPreview).toHaveBeenCalledTimes(chat ? 0 : 1);
+    expect(call.mock.calls.map(([path]) => path).filter(path => path.includes('/outputs/start'))).toEqual(
+      chat ? [`/runs/run-a/outputs/start?key=${encodeURIComponent(key)}&bytes=1048576`] : []);
     s.stop();
   });
 });

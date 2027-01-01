@@ -8,6 +8,7 @@ import {
   getCloudRunForPolling,
 } from '../../api/website';
 import i18n from '../../i18n';
+import { getMcpRuntime } from '../../mcp/runtime';
 import { getRuns } from '../../state/runs';
 import type { LogEntry, RunRecord, RunStartup } from '../../types';
 import { cloudExecutedGraphOutput, parseCloudPreviewGraph } from '../../utils/cloudPreview';
@@ -35,6 +36,15 @@ export const RATE_LIMITED_WAIT_MS = 60_000;
  * which are counted apart from the editor's saves.
  */
 export const RUNS_AT_FULL_PACE = 5;
+
+/** The workflow as the run executed it, from its results. A chat that shows the editor carries no bytes, so there it comes as text. */
+async function executedWorkflow(runId: string, key: string, teamId: string): Promise<unknown> {
+  const { signal } = new AbortController();
+  if (!getMcpRuntime()) return JSON.parse(await (await getCloudOutputPreview(runId, key, signal, teamId)).text());
+  const { CLOUD_START_MAX_BYTES, readCloudStart } = await import('../cloudRuns/readCloudStart');
+  const start = await readCloudStart(runId, key, CLOUD_START_MAX_BYTES, signal);
+  return start?.kind === 'text' && !start.cut ? JSON.parse(start.text) : null;
+}
 
 export interface CloudRunPollerDeps {
   /** Stop functions of the active pollers, keyed by run id. */
@@ -476,12 +486,13 @@ export function createCloudRunPoller({
           updateRun(runId, { cloud_outputs: result.outputs });
           // The executed ROCrate workflow is immutable committed evidence;
           // today's saved workflow cannot establish historical sink edges.
-          const graphOutput = teamId
-            ? cloudExecutedGraphOutput(result.outputs, teamId, runId, executionPlan) : undefined;
-          if (graphOutput && teamId) {
+          // The desktop app names no team: it is the one the results are stored for.
+          const team = teamId ?? result.outputs[0]?.key.split('/')[0];
+          const graphOutput = team
+            ? cloudExecutedGraphOutput(result.outputs, team, runId, executionPlan) : undefined;
+          if (graphOutput && team) {
             try {
-              const graphBytes = await getCloudOutputPreview(runId, graphOutput.key, new AbortController().signal, teamId);
-              const executed: unknown = JSON.parse(await graphBytes.text());
+              const executed = await executedWorkflow(runId, graphOutput.key, team);
               const graph = parseCloudPreviewGraph(executed);
               if (generation === cloudRunPollGeneration.current && graph) {
                 updateRun(runId, { cloud_preview_graph: graph });

@@ -151,6 +151,57 @@ describe('the assistant\'s workflow', () => {
   });
 });
 
+describe('the assistant\'s workflow, when the open tab changed since it was asked', () => {
+  const step = (id: string, params = {}) => ({ id, type: 'debug', position: [0, 0] as [number, number], params });
+  /** The tab as it was sent, and as it is by now. */
+  function changed(...now: Workflow['nodes']) {
+    const sent = { ...open('tab'), nodes: [step('n0', { threads: 4 })] };
+    const tab = { ...sent, nodes: now };
+    const tabs = [tab];
+    const props = host({
+      workflowsRef: { current: tabs }, activeWorkflowRef: { current: tab },
+      setWorkflow: vi.fn((index, updater) => { tabs[index] = updater(tabs[index]) as OpenWorkflow; }),
+    });
+    const { result } = renderHook(() => useTemplateActions(props));
+    const proposal = { ...templateWorkflow(), name: 'tab', nodes: [step('n0', { threads: 8 })] };
+    const { name, nodes, edges, parameters, comments } = sent;
+    return { tabs, apply: () => result.current.applyWorkflow(proposal, { name, nodes, edges, parameters, comments }) };
+  }
+  const steps = (tab: Workflow) => tab.nodes.map(({ id, params }) => [id, params]);
+
+  it('keeps the step somebody else saved meanwhile, and is one change of the assistant\'s', async () => {
+    const commitChange = vi.spyOn(workflowDocuments, 'commitChange');
+    // The session this person is in is about another tab: nothing of this one goes there.
+    const onNodesChanged = vi.fn();
+    collabRoom.current = { canWrite: () => true, viewerOfSession: () => true, onNodesChanged } as unknown as CollabRoomSync;
+    const { tabs, apply } = changed(step('n0', { threads: 4 }), step('theirs'));
+    await act(async () => { expect(await apply()).toBe(true); });
+    expect(steps(tabs[0])).toEqual([['n0', { threads: 8 }], ['theirs', {}]]);
+    expect(tabs[0].parameters).toEqual([{ name: 'p', type: 'string' }]);
+    expect(commitChange).toHaveBeenCalledOnce();
+    expect(saveMarks.of('tab').assistant).toBeDefined();
+    expect(onNodesChanged).not.toHaveBeenCalled();
+    expect(getDialogSnapshot()).toEqual([]);
+  });
+
+  it.each([['theirs', 2, true], ['mine', 8, true], [null, 2, false]] as const)('asks where both changed the same step: %s', async (answer, threads, applied) => {
+    const { tabs, apply } = changed(step('n0', { threads: 2 }), step('theirs'));
+    let applying!: Promise<boolean>;
+    act(() => { applying = apply(); });
+    await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    await act(async () => { resolveDialog(getDialogSnapshot()[0].id, answer); expect(await applying).toBe(applied); });
+    expect(steps(tabs[0])).toEqual([['n0', { threads }], ['theirs', {}]]);
+  });
+
+  it('replaces the tab as before when it holds what the proposal was made from', async () => {
+    const contentReplaced = vi.spyOn(workflowDocuments, 'contentReplaced');
+    const { tabs, apply } = changed(step('n0', { threads: 4 }));
+    await act(async () => { expect(await apply()).toBe(true); });
+    expect(steps(tabs[0])).toEqual([['n0', { threads: 8 }]]);
+    expect(contentReplaced).toHaveBeenCalledOnce();
+  });
+});
+
 describe('for somebody who may only view the session', () => {
   /** What the open room says of this person; `viewer` of the session, `writes` the tab on screen. */
   function room({ viewer = true, writes = false } = {}) {

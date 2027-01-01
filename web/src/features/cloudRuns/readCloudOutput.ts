@@ -7,13 +7,20 @@ import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { cloudLogStorageKey } from '../../hooks/cloud/useCloudLogStorage';
 import i18n from '../../i18n';
 import '../../i18n/locales/en-surfaces/cloudPreview';
-import { cloudConfigAtom } from '../../state/appAtoms';
+import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
 import type { CloudPreviewOutput } from '../../utils/cloudPreview';
 
-/** Whose results may be shown: this person's in this team. Null for a guest on a share link and without a team. */
+/**
+ * Whose results may be shown: this person's in this team. Null for a guest on a share link and without a team.
+ * In the desktop app only a cloud account has any; its runs are those that were started here.
+ */
 export const cloudPreviewScopeAtom = atom(get => {
   const config = get(cloudConfigAtom);
   const invite = get(cloudInviteSessionAtom);
+  if (config && !config.editorMode) {
+    const user = get(authUserAtom);
+    return config.accountUrl && user?.kind === 'account' ? cloudLogStorageKey(user.id, 'desktop') : null;
+  }
   return !invite || invite.member ? cloudLogStorageKey(config?.user?.id, config?.team?.id) : null;
 });
 

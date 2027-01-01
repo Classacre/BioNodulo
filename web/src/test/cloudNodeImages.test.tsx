@@ -80,6 +80,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   installMcpRuntime(undefined);
@@ -129,14 +130,14 @@ describe('a picture of a cloud run', () => {
     await waitFor(() => expect(picture('a')).toHaveAttribute('alt', 'one.png'));
     expect(step('a')).toHaveTextContent('1 of 3');
     expect(asked()).toEqual(['a/one.png']);
-    fireEvent.click(screen.getByRole('button', { name: 'Next picture' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next result' }));
     await waitFor(() => expect(picture('a')).toHaveAttribute('alt', 'two.svg'));
-    fireEvent.click(screen.getByRole('button', { name: 'Previous picture' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Previous picture' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Previous result' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Previous result' }));
     await waitFor(() => expect(picture('a')).toHaveAttribute('alt', 'three.webp'));
     expect(step('a')).toHaveTextContent('3 of 3');
     // What was read is kept.
-    fireEvent.click(screen.getByRole('button', { name: 'Next picture' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next result' }));
     expect(picture('a')).toHaveAttribute('alt', 'one.png');
     expect(asked()).toHaveLength(3);
   });
@@ -239,11 +240,14 @@ describe('which pictures are read, and how long they are kept', () => {
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves them out in a chat, which cannot carry the bytes', () => {
-    installMcpRuntime({} as McpCloudRuntime);
+  it('come as text in a chat, which cannot carry the bytes', async () => {
+    const request = vi.fn(async () => Response.json({ success: true, data: { kind: 'image', type: 'image/png', base64: 'eA==', size: 4 } }));
+    installMcpRuntime({ request } as unknown as McpCloudRuntime);
     show(cloudRun([output('a', 'plot.png')]));
     draw('a');
-    expect(step('a')).toBeEmptyDOMElement();
+    await waitFor(() => expect(picture('a')).toHaveAttribute('src', 'data:image/png;base64,eA=='));
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      'website', `/runs/run/outputs/start?key=${encodeURIComponent('team/run/a/plot.png')}&bytes=1048576`, expect.anything());
     expect(read).not.toHaveBeenCalled();
   });
 });
@@ -303,8 +307,8 @@ describe('the pictures of a run on this computer', () => {
     open(local({ previews: { a: '/r/a/counts.tsv' }, pictures }));
     draw('a');
     expect(picture('a')).toHaveAttribute('alt', 'ma.png');
-    expect(step('a')).toHaveTextContent('1 of 2');
-    fireEvent.click(screen.getByRole('button', { name: 'Next picture' }));
+    expect(step('a')).toHaveTextContent('1 of 3');
+    fireEvent.click(screen.getByRole('button', { name: 'Next result' }));
     expect(picture('a')).toHaveAttribute('src', '/api/previews/here/a?path=%2Fr%2Fa%2Fpca.svg');
     fireEvent.click(picture('a')!);
     expect(store.get(lightboxImagesAtom).map(image => image.filename)).toEqual(['ma.png', 'pca.svg']);
@@ -315,7 +319,7 @@ describe('the pictures of a run on this computer', () => {
     open(local({ previews: { a: '/r/a/counts.tsv' }, pictures: { a: ['/r/a/ma.png'] } }));
     draw('a');
     expect(picture('a')).toHaveAttribute('alt', 'ma.png');
-    expect(step('a')).not.toHaveTextContent('1 of');
+    expect(step('a')).toHaveTextContent('1 of 2');
   });
 
   it('gather while the step runs, and are those of its latest pass in a loop', () => {
@@ -338,6 +342,12 @@ describe('the pictures of a run on this computer', () => {
   it('say so when a file is no longer there', () => {
     open(local({ previews: { a: '/r/a/ma.png' } }));
     draw('a');
+    vi.useFakeTimers();
+    for (let time = 0; time < 2; time += 1) {
+      fireEvent.error(picture('a')!);
+      act(() => { vi.advanceTimersByTime(1000); });
+    }
+    vi.useRealTimers();
     fireEvent.error(picture('a')!);
     expect(step('a')).toHaveTextContent('Could not load this picture.');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));

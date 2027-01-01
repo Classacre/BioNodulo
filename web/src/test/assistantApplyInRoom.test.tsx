@@ -155,7 +155,7 @@ describe('the assistant\'s proposal, applied in a live room', () => {
   });
 
   it.each([
-    ['Keep their changes', { x: 5 }],
+    ['Keep the newer changes', { x: 5 }],
     ['Use the assistant\'s version', { x: 9 }],
   ])('asks when both changed the same node: "%s"', async (label, params) => {
     await openRoomWith(start());
@@ -167,7 +167,7 @@ describe('the assistant\'s proposal, applied in a live room', () => {
     const applied = await apply(draft, madeFrom);
     const asked = await question();
     expect(asked.title).toBe('Changed since you asked');
-    expect(asked.choices!.find(choice => choice.primary)!.label).toBe('Keep their changes');
+    expect(asked.choices!.find(choice => choice.primary)!.label).toBe('Keep the newer changes');
     expect(applied.answer()).toBeUndefined();
     // The others go on while the question is open.
     room.collaborator(server => server.getMap('nodes').set('b', stored('b', { y: 3 })));

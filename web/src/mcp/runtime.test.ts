@@ -168,9 +168,12 @@ describe('Full cloud app MCP transport', () => {
     expect(paidRunQuestion(larger).message).toBe(
       'Run the saved workflow workflow on 4 vCPU / 32 GB for team team? '
       + 'You asked for 2 vCPU / 17 GB: the next machine is 4 vCPU / 32 GB, and the run is charged for that one. '
-      + 'The rate is 22 BioNodulo credits per hour; 1,234 credits remain. The final charge depends on duration. This authorizes one run attempt.');
+      + 'The rate is 22 BioNodulo credits per hour; 1,234 credits remain. '
+      + 'You pay by the second from the moment your machine has started until it is switched off, also when you cancel. Looking for a machine is free. '
+      + 'This authorizes one run attempt.');
     await setLanguage('es');
     expect(paidRunQuestion(larger).message).toContain('Pediste 2 vCPU / 17 GB: la máquina siguiente es 4 vCPU / 32 GB, y se cobra por esa.');
+    expect(paidRunQuestion(larger).message).toContain('también si cancelas. Buscar una máquina es gratis. Esto autoriza un solo intento');
     await setLanguage('en');
 
     // The machine asked for, an older website and a GPU worker have nothing to add.

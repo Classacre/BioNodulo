@@ -10,6 +10,7 @@ import { boxInFlow, boxOnCanvas, freeArea, inFreeArea, measureCanvasCover, overl
 import { cameraAfterResize, panelArea, type CanvasFrame } from '../../../utils/resizeCamera';
 import { editedNodeId } from '../editedField';
 import { PARTLY_IN_SIGHT } from './panelCameraChoice';
+import { nudgeIsWaiting } from './useNodeChanges';
 
 interface Snapshot {
   frame: CanvasFrame;
@@ -28,6 +29,10 @@ export interface ResizeWatch {
     selectedIds: ReadonlySet<string>;
   };
 }
+
+let gesture = () => false;
+/** Whether a step is being moved, a link or a selection box drawn, or Quick Add open, on the canvas on screen. */
+export const canvasGesture = (): boolean => gesture() || nudgeIsWaiting();
 
 /**
  * How much of a frame counts as in sight: its title band, from the frame's top
@@ -152,12 +157,14 @@ export function watchCanvasResize({ host, rf, store, inputs }: ResizeWatch): () 
     const inSight = new Set(now);
     return [...hold.shown.filter(id => inSight.has(id) || !was.has(id)), ...now.filter(id => !was.has(id) && !hold.shown.includes(id))];
   };
-  const busy = (): boolean => {
+  const moving = (): boolean => {
     const state = store.getState();
     if (state.connection.inProgress || state.userSelectionActive || state.paneDragging) return true;
-    for (const node of state.nodeLookup.values()) if (node.dragging) return true;
-    return editedNodeId(host) !== null || jotai.get(quickAddAtom) !== null;
+    for (const node of state.nodeLookup.values()) if (node.dragging || node.resizing) return true;
+    return jotai.get(quickAddAtom) !== null;
   };
+  const busy = (): boolean => moving() || editedNodeId(host) !== null;
+  gesture = moving;
 
   const apply = (before: Snapshot, after: Snapshot, shownIds: readonly string[], partly: readonly Box[]) => {
     const camera = rf.getViewport();
@@ -226,6 +233,7 @@ export function watchCanvasResize({ host, rf, store, inputs }: ResizeWatch): () 
   return () => {
     observer.disconnect();
     stopLayout();
+    if (gesture === moving) gesture = () => false;
     if (waiting) cancelAnimationFrame(waiting);
   };
 }

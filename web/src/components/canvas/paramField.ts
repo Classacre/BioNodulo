@@ -26,9 +26,19 @@ import { isFileParamSpec } from './FileParamControl';
 
 type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
 
+/** Where Tab goes from the last field (1) of a step with results, or from its first one (-1). */
+function besideFields(body: Element, direction: 1 | -1): HTMLButtonElement | undefined {
+  const step = body.closest('.bio-node');
+  const first = step?.querySelector<HTMLButtonElement>('.bio-node-results button:not(:disabled)');
+  if (!first || direction === 1) return first ?? undefined;
+  return [...step!.querySelectorAll<HTMLButtonElement>('.bio-node-header button:not(:disabled)')].pop();
+}
+
 /**
  * Moves the focus from `from` to the next (1) or previous (-1) control of the
- * node body it is in, wrapping round inside that node. Returns false when
+ * node body it is in, wrapping round inside that node. Where the last run left
+ * results on the step, it goes on to those behind the last field, and before
+ * the first one back to the header, whose eye lists them. Returns false when
  * `from` is not in a node body.
  */
 export function moveFieldFocus(from: Element, direction: 1 | -1): boolean {
@@ -39,7 +49,7 @@ export function moveFieldFocus(from: Element, direction: 1 | -1): boolean {
     .filter(field => !field.disabled && field.type !== 'hidden');
   const index = fields.indexOf(from as Field);
   if (index < 0 || fields.length === 0) return false;
-  const next = fields[(index + direction + fields.length) % fields.length];
+  const next = fields[index + direction] ?? besideFields(body, direction) ?? fields[(index + direction + fields.length) % fields.length];
   // The page must not scroll the canvas to show it: the canvas brings a
   // field it cannot show into sight by moving the view (useFieldFocusGuard).
   next.focus({ preventScroll: true });
@@ -141,6 +151,9 @@ export function useParamField({ spec, value, external, asText, onNode, onCommit 
     if (!edited.current) return;
     edited.current = false;
     setSettled(true);
+    // As it will be shown: a text that stands for the value already stored
+    // (4.0 for 4) changes nothing outside that would bring it here.
+    setLocal(textOf(next ?? spec.default));
     onCommit(next);
   };
 

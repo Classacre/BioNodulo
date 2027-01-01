@@ -42,6 +42,11 @@ export function popDialog(id: string): void {
   emit();
 }
 
+/** Whether anything with a backdrop is open: a dialog, a question. */
+export function dialogIsOpen(): boolean {
+  return stack.length > 0;
+}
+
 export function isTopDialog(id: string): boolean {
   return stack[stack.length - 1] === id;
 }

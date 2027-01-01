@@ -8,9 +8,13 @@ import { cloudPreviewSelectionAtom, type CloudPreviewSelection } from '../../sta
 import { useCloudFilesOwner } from '../../features/cloudRuns/cloudFilesOwner';
 import { downloadCloudFile, readCloudFile } from '../../features/cloudRuns/readCloudFile';
 import { cloudPreviewScopeAtom, readCloudOutput } from '../../features/cloudRuns/readCloudOutput';
+import { CLOUD_START_MAX_BYTES, pictureAddress, readCloudStart, teamOf, type CloudStart } from '../../features/cloudRuns/readCloudStart';
 import EditableFile from '../../features/fileEditor/EditableFile';
 import { cloudTarget } from '../../features/fileEditor/targets';
 import { useLeave } from '../../features/fileEditor/useLeave';
+import { extensionOf } from '../../features/fileViewer/viewerKind';
+import { resultKind } from '../../features/runFeedback/resultKind';
+import { getMcpRuntime } from '../../mcp/runtime';
 import { CLOUD_PREVIEW_MAX_BYTES, cloudHtmlPreviewFallback, cloudPreviewKind, sandboxedCloudHtml } from '../../utils/cloudPreview';
 import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
 import { useOwnershipEpoch } from '../../state/ownership';
@@ -21,14 +25,34 @@ import type { RunOutputs } from '@bionodulo/contract';
 import '../../i18n/locales/en-surfaces/cloudPreview';
 import '../../styles/ux/file-preview.css';
 
-interface Loaded { selection: CloudPreviewSelection; url?: string; page?: string; text?: string; cut?: boolean; bytes?: Uint8Array<ArrayBuffer>; error?: string }
+interface Loaded {
+  selection: CloudPreviewSelection; url?: string; page?: string; text?: string; cut?: boolean; bytes?: Uint8Array<ArrayBuffer>;
+  /** The text is not the file as it is: an AI app gets it without the credentials in it. */
+  masked?: boolean; error?: string;
+}
 
 /** A file of the cloud is never changed, so what the window shows stays true. */
 const ignored = () => undefined;
 
+/** The start of a result as the window shows it; an error where it is no text. */
+function startShown(start: CloudStart, t: (key: string) => string, inChat: boolean): Omit<Loaded, 'selection'> {
+  if (start.kind === 'text') {
+    const bytes = new TextEncoder().encode(start.text);
+    // Only the file itself can be edited, byte for byte.
+    return { text: start.text, cut: start.cut, masked: inChat, ...(!inChat && !start.cut && bytes.length === start.size && { bytes }) };
+  }
+  const address = start.kind === 'image' ? pictureAddress(start) : null;
+  if (address) return { url: address };
+  const reason = start.kind === 'none' ? start.reason : 'binary';
+  return { error: t(reason === 'empty' ? 'cloudPreview.empty' : reason === 'too_large' ? 'cloudPreview.fileTooLarge' : 'cloudPreview.notText') };
+}
+
 /**
  * The window that shows a file of the cloud: a result of a run, read through
  * the website's checked preview, or a file from the list of the team's files.
+ * Of a result that is larger than that preview gives, or of another kind, it
+ * shows the start, and so for every text and picture in a chat, where no bytes
+ * travel.
  */
 export default function CloudOutputPreviewModal() {
   const { t } = useTranslation();
@@ -55,7 +79,7 @@ export default function CloudOutputPreviewModal() {
     currentDownloadOwner.current = downloadEpoch;
     return () => { currentSelection.current = null; currentDownloadOwner.current = null; };
   }, [downloadEpoch, scope, selection]);
-  const active = selection !== null && selection.scope === scope && (Boolean(selection.file) || Boolean(teamId));
+  const active = selection !== null && selection.scope === scope && (Boolean(selection.file) || Boolean(teamId) || !hosted);
 
   useEffect(() => {
     if (!active || !selection) { setSelection(null); return undefined; }
@@ -67,17 +91,30 @@ export default function CloudOutputPreviewModal() {
     setDownloadError(null);
     const { file } = selection;
     const kind = cloudPreviewKind(file ?? selection.output);
-    // What a run left comes through the website, which shows these kinds and no more of a file.
-    if (!file || file.source === 'output') {
-      const size = (file ?? selection.output).size;
-      const error = size > CLOUD_PREVIEW_MAX_BYTES ? t('cloudPreview.outputTooLarge') : kind === null ? t('cloudPreview.kindNotShown') : null;
+    // What a run left comes through the website, which gives a small file of these kinds as a whole, and of any other text the start.
+    const result = file?.source === 'output' ? file : file ? null : selection.output;
+    const resultOf = file ? file.runId : selection.runId;
+    if (result) {
+      const tooLarge = result.size > CLOUD_PREVIEW_MAX_BYTES;
+      const inChat = Boolean(getMcpRuntime());
+      // Of a file without an ending only its first bytes say what it is; a BAM is not asked for.
+      const noText = resultKind(result.name) === 'none' && extensionOf(result.name) !== '';
+      const byStart = resultOf && kind !== 'html' && !noText && (inChat || (kind !== 'image' && (tooLarge || kind === null)));
+      const error = noText ? t('cloudPreview.kindNotShown') : tooLarge ? t('cloudPreview.outputTooLarge') : kind === null ? t('cloudPreview.kindNotShown') : null;
+      if (byStart) {
+        void readCloudStart(resultOf, result.key, CLOUD_START_MAX_BYTES, controller.signal)
+          // An older website has no such way.
+          .then(start => show(start ? startShown(start, t, inChat) : { error: error ?? t('cloudPreview.previewFailed') }))
+          .catch((reason: unknown) => show({ error: reason instanceof Error ? reason.message : t('cloudPreview.previewFailed') }));
+        return () => { cancelled = true; controller.abort(); };
+      }
       if (error) {
         show({ error });
         return () => controller.abort();
       }
     }
     const read = async () => {
-      if (!file) return { blob: await readCloudOutput(selection.runId, selection.output, controller.signal, teamId!), cut: false };
+      if (!file) return { blob: await readCloudOutput(selection.runId, selection.output, controller.signal, teamOf(selection.output.key)), cut: false };
       const { bytes, cut } = await readCloudFile(file, { hosted, whole: kind === 'image', signal: controller.signal });
       // An uploaded SVG is a picture only under its own type; in a picture nothing of it runs.
       return { blob: new Blob([bytes], kind === 'image' && /\.svg$/i.test(file.name) ? { type: 'image/svg+xml' } : {}), cut };
@@ -98,7 +135,7 @@ export default function CloudOutputPreviewModal() {
       }
     }).catch(error => show({ error: error instanceof Error ? error.message : t('cloudPreview.previewFailed') }));
     return () => { cancelled = true; controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [active, selection, setSelection, t, teamId, hosted]);
+  }, [active, selection, setSelection, t, hosted]);
 
   const { leave, close } = useLeave(useCallback(() => setSelection(null), [setSelection]));
 
@@ -132,7 +169,7 @@ export default function CloudOutputPreviewModal() {
   } else {
     contents = (
       <EditableFile
-        key={shown.key} name={shown.name} text={content.text ?? ''} cut={content.cut} bytes={content.bytes} target={allowed ? cloudTarget : null} leave={leave}
+        key={shown.key} name={shown.name} text={content.text ?? ''} cut={content.cut} bytes={content.bytes} target={allowed && !content.masked ? cloudTarget : null} leave={leave}
         onSaved={ignored}
       />
     );

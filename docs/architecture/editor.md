@@ -65,6 +65,28 @@ save was made from. A refused save is a conflict, unless one of these holds:
 The person then chooses between the newest state and a copy of their own. A revision is never moved
 without its content.
 
+**An open cloud workflow follows what is saved elsewhere**, in a browser tab and inside a chat alike
+(`features/workflow/followSaved.ts`). While the page is visible it asks the website every 8 seconds whether the
+workflow or the newest run of the team moved (`GET /api/workflows/{id}/pulse`), and reads the one that did. After
+10 minutes without a hand on the editor or a change it asks every 30 seconds, an hour later not at all, until
+somebody is there again. A chat goes on every 30 seconds: who types to the assistant touches nothing in the
+editor. A hidden page asks nothing. A 404 is believed the second time, when somebody is there.
+
+- A tab without unsaved changes takes the newer state, one Undo away; one with them is in conflict, as above,
+  and stays so until the person chooses, also when they undo their change.
+- Several changes taken over in a row are one undo step. When Undo takes that step back, a message says so and
+  offers Redo. What the person had undone before stays within reach of Undo (`DocumentHistory.takeElsewhere`).
+- It waits while the person moves a step, draws a link, types a value or a title, answers a dialog or sends a run.
+  A field that holds an edit its step has not taken over is marked `data-pending`, and counts while it has the
+  focus. A new kind of such work has to be added to `handsOn`.
+- A proposal of the assistant that was made before the tab changed is worked into the tab as it is now, as
+  [in a shared session](collaboration.md).
+- What the tab saved itself, or holds already, only moves its revision. The rows that a sample sheet saves for
+  its runs are left out, unless one stays.
+- In a browser a notice says who it was, from the entries of the audit log since the state the tab held. In a chat
+  the conversation does.
+- A live session with others, a guest on a share link, a draft and the desktop app are not followed.
+
 ## Files and links from outside
 
 - Every file a person hands in is read by `features/workflow/readWorkflowFile.ts` and goes in through
@@ -208,11 +230,7 @@ run uses counts, at every level, not where its steps stand, their size, name or 
 
 **Results open** through `useOpenResult` (`features/runFeedback/openResult.ts`), on a step, in the inspector and in a run's list of files: a picture
 in the lightbox, anything else in one window (`HtmlPreviewModal`). It shows a report as the page it is and any other text in the file viewer,
-from the first 32 MB, and says in a sentence what it cannot show. A file of the workspace opens there too, from the Files panel. On a step the editor draws the first rows or lines itself. For Table Preview,
-Text Preview and the page the engine makes of any other file it takes them out of that page (`readHeadPage` in `utils/fileHead.ts`);
-`tests/fixtures/head_pages.json` holds both sides together.
-What a step shows of a run (`components/canvas/NodeResults.tsx`) loads with the first run of a workflow on screen, not at the start.
-The eye in the header of a step (`components/canvas/NodeResultMenu.tsx`) lists what its last run left, a picture first, on this computer and in the cloud alike.
+from the first 32 MB, and says in a sentence what it cannot show. A file of the workspace opens there too, from the Files panel.
 
 **The file viewer** (`features/fileViewer`) gets a name and a text and knows nothing of where they come from. It stands in the two windows for files,
 `HtmlPreviewModal` and, for the cloud, `CloudOutputPreviewModal`, which read the file and keep the rules for rights and size; do not add a third window.
@@ -229,15 +247,34 @@ team. What may be written the engine decides (`bionodulo/api/services/workspace_
 stands in `bionodulo/core/editable_files.py` and `editable.ts`; `tests/fixtures/editable_files.json` holds both together. Whoever closes such a window asks first
 (`useLeave.ts`). The page and the desktop shell know of changes that are not saved by `unsaved.ts`.
 
-A result of a cloud run is read through the website's checked preview. An upload has no such way: the hosted editor reads it from the address in the list
+A result of a cloud run is read through the website's checked preview, which gives pictures, pages, CSV, TSV, TXT, JSON and Markdown up to 2 MB as a whole.
+Of a larger one and of any other text the window shows the start, up to 1 MB, and says so (`features/cloudRuns/readCloudStart.ts`). An upload has no such way: the hosted editor reads it from the address in the list
 of files, and in the desktop app the backend does (`POST /api/workspace/cloud-read`), because the storage lets only the website's own pages read.
 
-**Pictures on a step** come before a table or a report it made, in one frame of a fixed height (`components/canvas/NodePreview.tsx`), so that nothing
-moves when one arrives. A run names one file for each step in `previews` and every picture in `pictures`; a step in a loop has those of its latest
-pass, which the engine names as `scoped_id` in the previews of a run. The pictures of a cloud run are read through the website's checked preview by
-`features/cloudRuns/cloudPictures.ts`: only on steps in sight and not zoomed far out, two at a time, kept while the step shows this run, and only for
-people whose team it is (`cloudPreviewScopeAtom`). They never have a signed address. After a reload their age is worked out from the workflow
-among the results of the run, which holds the file paths of the cloud machine: a difference then reads "not checked", not "outdated".
+**What a run left stands on its step**, the same after a run on this computer, a run in the cloud and inside ChatGPT or Claude. One list
+(`features/runFeedback/stepResults.ts`) serves the eye in the header (`NodeResultMenu.tsx`), the names of the files and the frame below them (`NodePreview.tsx`, both in
+`components/canvas`). All of it loads with the first run of a workflow on screen, not at the start.
+
+- The frame shows one result at a time, in this order (`resultKind.ts`): a picture; the first 5 rows and at most 12 columns of a table; the first 8 lines of any other
+  text, folded. Two arrows above it go through them, so that they stay under the pointer. A web page is never drawn there, a button opens it; what nobody can show is only named.
+- The result a person opens from the step comes first from then on, also after the next run (`resultChoice.ts`): by the name of the file, else by the output that gave it, else
+  by its kind. The choice is kept in the browser by person and team, workflow and step. It is no edit of the workflow. To go on with the arrows is not to choose.
+- Reads go two at a time through `resultReads.ts`, each once for a run and a file, and only for steps in sight that are not zoomed far out. Of a table or a text 64 kB are read, over
+  the engine's preview route or the website's `/outputs/start`. A website that does not know that route answers 404: then the step names the file. One that refuses for now
+  (429, 503, or any failure inside a chat, which passes on no status) is asked up to three times more before the step says so.
+- A run writes its workflow into its PNGs when it ends, which is when the editor asks for them. The engine therefore reads a picture before it tells its length
+  (`api/routes/previews.py`), and the step asks for one that did not come twice more.
+- Tab goes from the last field of a step on to its results, and Shift+Tab from the first one to the header (`paramField.ts`). Without results it goes round the fields.
+- A picture of a cloud run comes through the checked preview. A chat carries no bytes, so there it comes as text through `/outputs/start`, up to 1 MB. Nothing on a step has a signed address.
+- A picture and a table have their height before they are there, so that nothing moves when they come. A table gets its scroll bar only under the pointer, and no background of its
+  own: 60 tables that the browser paints one by one slow the canvas.
+- Table Preview and Text Preview write a page, and the editor draws the rows and lines out of it (`readHeadPage` in `utils/fileHead.ts`; `tests/fixtures/head_pages.json` holds both sides
+  together). The page the engine makes of any other file stands in only where the app may not read the file itself.
+  A page that only has the name of one of these, and not its form, is a report like any other.
+- A run names one file for each step in `previews` and every picture in `pictures`; a step in a loop has those of its latest pass, which the engine names as `scoped_id`.
+- Results of a cloud run are shown to people whose team it is (`cloudPreviewScopeAtom`). The desktop app shows those of the runs it started to the account that was signed in then, until
+  the step runs on the computer again. After a reload their age is worked out from the workflow among the results of the run, which holds the file paths of the cloud
+  machine: a difference then reads "not checked", not "outdated".
 
 **Room for results.** A step grows by its results, so the canvas draws the steps that stood below it lower (`components/canvas/model/resultRoom.ts`).
 Only the drawing moves: a run is no edit, and `view.nodes` holds the places on screen while the workflow keeps its own. An edit that moves, adds or removes

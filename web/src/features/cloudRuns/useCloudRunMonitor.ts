@@ -9,14 +9,14 @@
 // Everything it follows is dropped when the account or team changes.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { getDefaultStore, useSetAtom } from 'jotai';
+import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import type { TFunction } from 'i18next';
 import type { RunSummary } from '@bionodulo/contract';
 import { cloudWorkflowRevision, getCloudWorkflow, listCloudRunSummaries } from '../../api/website';
 import type { CloudInviteSession } from '../../auth/inviteSession';
 import { useCloudScopeReset } from '../../hooks/cloud/useCloudLogStorage';
 import { getMcpRuntime } from '../../mcp/runtime';
-import type { CloudConfig } from '../../state/appAtoms';
+import { authUserAtom, type CloudConfig } from '../../state/appAtoms';
 import { cloudNodeOutputsAtom } from '../../state/cloudPreview';
 import { logError } from '../../state/logging';
 import { appendLog, setLogs } from '../../state/logs';
@@ -70,6 +70,12 @@ export interface CloudRunMonitor {
    * and its own readings decide which run is its).
    */
   startedElsewhere: () => Promise<RunSummary[] | null>;
+  /**
+   * Lists those runs and follows the unfinished ones, as after a reload: a
+   * person finds the runs that an AI app connected to their account, another
+   * device or a teammate started. False when they cannot be told now.
+   */
+  takeStartedElsewhere: () => Promise<boolean>;
   /** Lists these runs and follows them until they end; one that has ended is read once more. */
   follow: (runs: RunSummary[]) => void;
   /**
@@ -135,6 +141,8 @@ export function useCloudRunMonitor({
   // A guest on a share link sees one workflow, not the team's runs.
   const teamMember = Boolean(userId && teamId && (!cloudInviteSession || cloudInviteSession.member));
   const setCloudNodeOutputs = useSetAtom(cloudNodeOutputsAtom);
+  const authUser = useAtomValue(authUserAtom);
+  const desktopAccount = !editorMode && authUser?.kind === 'account' ? authUser.id : null;
 
   const pollers = useRef(new Map<string, () => void>());
   // Restored run metadata has a name and a plan, but not the graph it ran: that
@@ -236,19 +244,29 @@ export function useCloudRunMonitor({
   }, [editorMode, learnOpen]);
   useEffect(() => { for (const run of [...sourceless.current.values()]) learnOpen(run); }, [activeWorkflow.id, learnOpen]);
 
-  // The hosted editor shows the outputs of the open workflow's cloud runs on
-  // its nodes. They are republished from a store subscription, so a run update
-  // renders only their readers, not the shell.
+  // The outputs of the open workflow's cloud runs are shown on its nodes. They
+  // are republished from a store subscription, so a run update renders only
+  // their readers, not the shell. The desktop app lists only cloud runs started
+  // there, and keeps them when somebody else signs in: each belongs to the account
+  // that was signed in when it was listed, and stands on the steps for that one only.
+  const accountOfRun = useRef(new Map<string, string | null>());
   useLayoutEffect(() => {
-    const memberTeamId = editorMode && teamMember ? teamId : null;
-    if (!memberTeamId) {
+    const memberTeamId = editorMode ? (teamMember ? teamId : null) : undefined;
+    if (memberTeamId === null) {
       setCloudNodeOutputs({});
       return;
     }
-    const publish = () => setCloudNodeOutputs(deriveCloudNodeOutputs(getRuns(), activeWorkflow, memberTeamId));
+    const visible = () => {
+      const runs = getRuns();
+      if (editorMode) return runs;
+      const accounts = accountOfRun.current;
+      for (const run of runs) if (run.options?.cloud === true && !accounts.has(run.run_id)) accounts.set(run.run_id, desktopAccount);
+      return desktopAccount === null ? [] : runs.filter(run => accounts.get(run.run_id) === desktopAccount);
+    };
+    const publish = () => setCloudNodeOutputs(deriveCloudNodeOutputs(visible(), activeWorkflow, memberTeamId));
     publish();
     return subscribeRuns(publish);
-  }, [activeWorkflow, editorMode, teamMember, teamId, setCloudNodeOutputs]);
+  }, [activeWorkflow, editorMode, teamMember, teamId, desktopAccount, setCloudNodeOutputs]);
 
   // After a reload only the open workflow's newest finished run is fetched
   // again for its outputs; the restored summaries are not all downloaded.
@@ -304,6 +322,14 @@ export function useCloudRunMonitor({
     const known = new Set(getRuns().map(run => run.run_id));
     return summaries.filter(summary => !known.has(summary.id));
   }, []);
+
+  const takeStartedElsewhere = useCallback(async () => {
+    const startedIn = generation.current;
+    const summaries = await startedElsewhere();
+    if (!summaries || startedIn !== generation.current) return false;
+    registerSummaries(summaries);
+    return true;
+  }, [registerSummaries, startedElsewhere]);
 
   const follow = useCallback((runs: RunSummary[]) => {
     registerSummaries(runs, new Map(runs.map(run => [run.id, undefined])));
@@ -425,9 +451,8 @@ export function useCloudRunMonitor({
 
   // After a reload the hosted editor lists the team's recent cloud runs and
   // follows the unfinished ones. A run a teammate started is listed, not made
-  // this person's; an unfinished one they started is theirs again. Back in the
-  // window, a person finds the runs that were started elsewhere meanwhile (by
-  // an AI app connected to their account, on another device) the same way.
+  // this person's; an unfinished one they started is theirs again. The runs
+  // started since are looked for with the open workflow (followSaved.ts).
   useEffect(() => {
     if (getMcpRuntime() || !editorMode || !teamMember) return;
     const scope = `${userId}:${teamId}`;
@@ -435,31 +460,13 @@ export function useCloudRunMonitor({
       setRuns(previous => previous.filter(run => run.options?.cloud !== true));
     }
     restoredScope.current = scope;
-    let cancelled = false, reading = false, restored = false;
-    const read = async () => {
-      if (reading) return;
-      reading = true;
-      try {
-        const summaries = restored ? await startedElsewhere() : await listCloudRunSummaries();
-        if (cancelled || !summaries) return;
-        registerSummaries(summaries);
-        restored = true;
-      } catch (error) {
-        if (!cancelled) logError('cloud.runs.restore', error);
-      } finally {
-        reading = false;
-      }
-    };
-    const onReturn = () => { if (!document.hidden) void read(); };
-    void read();
-    document.addEventListener('visibilitychange', onReturn);
-    return () => {
-      cancelled = true;
-      document.removeEventListener('visibilitychange', onReturn);
-    };
-  }, [editorMode, teamMember, userId, teamId, registerSummaries, startedElsewhere]);
+    let cancelled = false;
+    listCloudRunSummaries().then(summaries => { if (!cancelled) registerSummaries(summaries); })
+      .catch((error: unknown) => { if (!cancelled) logError('cloud.runs.restore', error); });
+    return () => { cancelled = true; };
+  }, [editorMode, teamMember, userId, teamId, registerSummaries]);
 
   return useMemo(() => ({
-    poll, rememberSource, canvasSources: canvasSources.current, learnSource, startedElsewhere, follow, reconcileSubmission,
-  }), [poll, rememberSource, learnSource, startedElsewhere, follow, reconcileSubmission]);
+    poll, rememberSource, canvasSources: canvasSources.current, learnSource, startedElsewhere, takeStartedElsewhere, follow, reconcileSubmission,
+  }), [poll, rememberSource, learnSource, startedElsewhere, takeStartedElsewhere, follow, reconcileSubmission]);
 }

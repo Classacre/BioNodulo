@@ -25,7 +25,9 @@
 //    keeps the field. A locked view does not move, so there the press only
 //    selects the node and Tab ends the edit. A field larger than the canvas
 //    counts as in sight once its start is, which is as much of it as the
-//    view can bring in.
+//    view can bring in. Tab goes on from the fields to the results below
+//    them, and brings those into sight too, but they are no fields: nothing
+//    is stored, so they keep the keyboard when the view moves.
 import { useEffect, useRef, type RefObject } from 'react';
 import { useReactFlow, useStoreApi } from '@xyflow/react';
 import { LOD_ZOOM } from '../ZoomLod';
@@ -196,7 +198,14 @@ export function useFieldFocusGuard({ hostRef, locked }: { hostRef: RefObject<HTM
       tabTimer = window.setTimeout(() => { tabbing = false; }, 0);
     };
     const onFocusIn = (event: FocusEvent) => {
-      const field = bodyControl(event.target as Element | null, host);
+      const target = event.target as Element | null;
+      const field = bodyControl(target, host);
+      if (tabbing && target instanceof HTMLElement && host.contains(target) && target.matches('.bio-node-results button')) {
+        // The browser scrolls the canvas to it, and React Flow takes that back: only then can be seen where it is.
+        requestAnimationFrame(() => {
+          if (document.activeElement === target && !inSight(target, host)) reveal(target);
+        });
+      }
       if (!field || inSight(field, host)) return;
       if (tabbing && reveal(field)) return;
       field.blur();

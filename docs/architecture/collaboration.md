@@ -220,8 +220,8 @@ guests did meanwhile.
 (`roomSteps.ts`). Undo and redo take a step entry by entry. A step or link that somebody else changed since stays as they left it, and a
 message says so. A template, an import or a restored version is one step, as outside a room.
 
-**A proposal of the assistant** is a whole workflow, made from the one the message was sent with (`madeFrom`). In a room Apply works only
-what the proposal changed since then into the tab as it is now (`web/src/features/templates/applyInRoom.ts`), and asks where a collaborator
-changed the same thing.
+**A proposal of the assistant** is a whole workflow, made from the one the message was sent with (`madeFrom`). In a room, and in any
+tab that changed since then, Apply works only what the proposal changed into the tab as it is now
+(`web/src/features/templates/applyInRoom.ts`), and asks where both changed the same thing.
 
 What does not work is listed under [limits: shared sessions](limits.md#shared-sessions).

@@ -14,12 +14,13 @@ import { runFeedback, runToastId } from '../features/runFeedback/runFeedback';
 import { createCloudRunPoller, RATE_LIMITED_WAIT_MS } from '../features/runs/pollCloudRun';
 import { isOwnRunId, ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import i18n from '../i18n';
-import { cloudAccountAtom, type CloudConfig } from '../state/appAtoms';
+import { authUserAtom, cloudAccountAtom, type CloudConfig } from '../state/appAtoms';
+import { cloudNodeOutputsAtom } from '../state/cloudPreview';
 import { flushLogs, logsAtom, setLogs } from '../state/logs';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { canvasRunAtom, canvasRunScopeAtom, getRuns, setRuns, updateRun } from '../state/runs';
 import { openedFromOutside } from '../features/workflow/openWorkflow';
-import type { Workflow } from '../types';
+import type { RunRecord, Workflow } from '../types';
 import { CLOUD_RUN_POLL_VISIBLE_MS } from '../utils/pollingPolicy';
 
 const mocks = vi.hoisted(() => ({
@@ -189,9 +190,11 @@ describe('restoring the team\'s cloud runs', () => {
 });
 
 describe('a run started elsewhere', () => {
-  const back = async (hidden: boolean) => {
-    vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden);
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(0); });
+  /** What followSaved.ts does when the team has a newer run, and when the person comes back. */
+  const look = async (view: ReturnType<typeof monitor>) => {
+    let told = false;
+    await act(async () => { told = await view.result.current.takeStartedElsewhere(); await vi.advanceTimersByTimeAsync(0); });
+    return told;
   };
   const tabOf = (saved: Workflow) => openedFromOutside(saved).workflow;
   const painted = (view: ReturnType<typeof monitor>) => {
@@ -199,16 +202,14 @@ describe('a run started elsewhere', () => {
     return store.get(canvasRunAtom)?.run_id;
   };
 
-  it('is found when the person comes back to the window, and shown on the steps of its unchanged workflow', async () => {
+  it('is taken in when it is looked for, and shown on the steps of its unchanged workflow', async () => {
     mocks.listCloudRunSummaries.mockResolvedValue([summary('earlier', { status: 'completed' })]);
     const view = monitor();
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(painted(view)).toBeUndefined();
 
     mocks.listCloudRunSummaries.mockResolvedValue([summary('from-chat', { mine: true }), summary('earlier', { status: 'completed' })]);
-    await back(true);
-    expect(mocks.listCloudRunSummaries).toHaveBeenCalledOnce();
-    await back(false);
+    expect(await look(view)).toBe(true);
 
     expect(getRuns().map(run => run.run_id)).toEqual(['from-chat', 'earlier']);
     expect(polled()).toContain('from-chat');
@@ -254,7 +255,7 @@ describe('a run started elsewhere', () => {
         execution_plan: [], previews: {}, artifacts: {}, options: { cloud: true }, start_time: new Date(now).toISOString() }]);
     });
     mocks.listCloudRunSummaries.mockResolvedValue([summary('older', { createdAt: new Date(now - 60_000).toISOString() })]);
-    await back(false);
+    await look(view);
     expect(getRuns().map(run => run.run_id)).toEqual(['mine-now', 'older']);
     expect(painted(view)).toBe('mine-now');
     view.unmount();
@@ -287,6 +288,7 @@ describe('a run started elsewhere', () => {
     const listed = [summary('maybe-lost', { mine: true }), summary('known')];
     mocks.listCloudRunSummaries.mockResolvedValue(listed);
     await expect(view.result.current.startedElsewhere()).resolves.toBeNull();
+    expect(await look(view)).toBe(false);
 
     view.unmount();
     mocks.listCloudRunSummaries.mockResolvedValue([]);
@@ -456,6 +458,31 @@ describe('a cloud submission whose answer was lost', () => {
 });
 
 describe('a desktop Run on Cloud run', () => {
+  it('stands on the steps for the account that sent it only, also after another one was signed in', () => {
+    const signIn = (id: string | null) => act(() => store.set(authUserAtom, id ? { id, name: id, color: '', kind: 'account' } : null));
+    const finished = (id: string, time: number): RunRecord => ({
+      run_id: id, workflow_id: 'wf-cloud', status: 'completed', workflow_name: 'Cloud QC', execution_plan: ['reads'], node_statuses: [],
+      node_outputs: {}, previews: {}, artifacts: {}, options: { cloud: true }, start_time: new Date(time).toISOString(),
+      cloud_outputs: [{ key: `team/${id}/reads/patients.tsv`, name: 'patients.tsv', size: 40, sha256: '', contentType: '', url: '' }],
+    });
+    const shown = () => store.get(cloudNodeOutputsAtom).reads?.runId;
+    signIn('ada');
+    const view = monitor({ editorMode: false, cloudConfig: desktopConfig, cloudLogsKey: null });
+    act(() => setRuns([finished('of-ada', now)]));
+    expect(shown()).toBe('of-ada');
+    signIn(null);
+    expect(shown()).toBeUndefined();
+    signIn('ben');
+    expect(shown()).toBeUndefined();
+    // The list keeps the other person's run, which is newer, and it does not hide this one.
+    act(() => setRuns(runs => [...runs, finished('of-ben', now - 60_000)]));
+    expect(shown()).toBe('of-ben');
+    signIn('ada');
+    expect(shown()).toBe('of-ada');
+    view.unmount();
+    signIn(null);
+  });
+
   it('stays a run of the tab it was started from when the snapshot names its cloud row', async () => {
     const view = monitor({ editorMode: false, cloudConfig: desktopConfig, cloudLogsKey: null });
     rememberOwnRun('desktop-run');

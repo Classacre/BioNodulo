@@ -230,8 +230,11 @@ export interface CloudSaveHost {
 /** The rows of the open tabs, for what reads and replaces them beside the saves (features/versions). */
 export interface CloudRows {
   queue: CloudSaveQueue;
-  /** The row's content replaces the tab's, as one undo step, and goes to the tab's open room. */
-  adopt: (row: Workflow, revision?: string) => void;
+  /**
+   * The row's content replaces the tab's, as one undo step, and goes to the
+   * tab's open room. `elsewhere`: the person did not ask for it.
+   */
+  adopt: (row: Workflow, revision?: string, elsewhere?: boolean) => void;
 }
 
 /** What a queue leaves behind for the next queue of the same account and team. */
@@ -431,6 +434,11 @@ export class CloudSaveQueue {
   /** Unsaved against the row, or with a save still on its way. */
   isDirty(wf: OpenWorkflow): boolean {
     return this.documents.savedKey(wf.id) !== workflowSaveKey(wf) || this.queuedKeys.has(wf.id);
+  }
+
+  /** A save of the tab is on its way, or waits behind one that is. */
+  isSaving(id: string): boolean {
+    return this.queuedKeys.has(id);
   }
 
   /** The revision a run of this row names, so the run is refused once the row holds something else. */
@@ -931,17 +939,32 @@ export class CloudSaveQueue {
   }
 
   /**
-   * A newer revision of the row was seen while the tab holds unsaved changes.
-   * The tab goes on from that revision if the row holds what the tab saved or
-   * sent itself; anything else there is a conflict.
+   * A newer revision of the row was seen that holds nothing new to the tab:
+   * what the tab holds, or what it saved or sent itself. The tab goes on from
+   * that revision. False when the row holds anything else.
    */
-  meetNewerRow(wf: OpenWorkflow, row: Workflow, revision: string): void {
+  goesOnFrom(wf: OpenWorkflow, row: Workflow, revision: string): boolean {
+    const { id } = wf;
+    if (this.documents.isConflicted(id)) return false;
+    const key = workflowSaveKey(wf);
     const rowKey = workflowSaveKey(row);
-    if (!this.documents.isConflicted(wf.id) && this.isOwnContent(wf.id, storedContentId(rowKey))) {
-      this.rebase(wf.id, revision, rowKey);
-      return;
+    const held = storedContentId(rowKey);
+    if (storedContentId(key) === held) {
+      // A save whose answer was lost took its marks along.
+      saveMarks.saved(id, this.sent.get(id)?.get(held) ?? {});
+      this.confirm(id, key, revision);
+      this.clearTimer(id);
+      this.clearStates([id]);
+      return true;
     }
-    this.markConflict(wf);
+    if (!this.isOwnContent(id, held)) return false;
+    this.rebase(id, revision, rowKey);
+    return true;
+  }
+
+  /** A newer revision of the row was seen while the tab holds unsaved changes: a conflict, unless the tab goes on from it. */
+  meetNewerRow(wf: OpenWorkflow, row: Workflow, revision: string): void {
+    if (!this.goesOnFrom(wf, row, revision)) this.markConflict(wf);
   }
 
   /**

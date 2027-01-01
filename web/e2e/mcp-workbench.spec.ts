@@ -113,6 +113,10 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
       if (method === 'GET' && path.endsWith('/audit')) {
         return envelope({ entries: url.searchParams.get('assistant') ? AUDIT.filter(entry => entry.assistant) : AUDIT, next: null });
       }
+      if (method === 'GET' && path.endsWith('/pulse')) {
+        const asked = path.split('/')[3] === row.id ? row : priorRows.get(path.split('/')[3]);
+        if (asked) return envelope({ updatedAt: asked.updatedAt, lastRunAt: chatRuns[0]?.createdAt ?? null });
+      }
       if (method === 'GET' && path.startsWith('/api/workflows/')) {
         const requestedId = path.slice('/api/workflows/'.length);
         if (requestedId === row.id) return envelope(row);
@@ -149,7 +153,17 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
           ...(chatRunsEnded ? [step(4, 'node_complete', 'normalize')] : [])]
           .filter(event => event.seq > Number(url.searchParams.get('after_seq') ?? 0));
         if (path.endsWith('/events')) return envelope({ events, nextAfterSeq: events.at(-1)?.seq ?? Number(url.searchParams.get('after_seq') ?? 0), truncated: false });
-        if (path.endsWith('/outputs')) return envelope({ outputs: [{ key: `${teamId}/${chatRun.id}/normalize/result.tsv`, name: 'result.tsv', size: 23, url: 'https://outputs.example.org/result.tsv' }] });
+        const result = (name: string, size: number) => ({ key: `${teamId}/${chatRun.id}/normalize/${name}`, name, size, url: `https://outputs.example.org/${name}` });
+        const executed = JSON.stringify(row.definition);
+        if (path.endsWith('/outputs')) {
+          return envelope({ outputs: [result('result.tsv', 23), result('plot.png', PLOT.length * 0.75),
+            { ...result('bionodulo-workflow.json', executed.length), key: `${teamId}/${chatRun.id}/ro-crate/workflow/bionodulo-workflow.json` }] });
+        }
+        if (path.endsWith('/outputs/start')) {
+          if (url.searchParams.get('key')!.endsWith('.json')) return envelope({ kind: 'text', text: executed, cut: false, size: executed.length });
+          return envelope(url.searchParams.get('key')!.endsWith('.png') ? { kind: 'image', type: 'image/png', base64: PLOT, size: PLOT.length * 0.75 }
+            : { kind: 'text', text: 'gene\tcount\nTP53\t12\nMYC\t900\n', cut: false, size: 23 });
+        }
         return json({ ...chatRun, status, logs: '', logsLength: 0, errorMessage: null, outputLocation: null, completedAt: chatRunsEnded ? '2026-10-01T01:00:09Z' : null,
           workflowContext: { schemaVersion: 1, workflowName: chatRun.workflowName, executionNodeIds: ['input', 'normalize'] } });
       }
@@ -464,6 +478,8 @@ test('initial host run context resumes the saved run without a new submission', 
   expect(f.unknown).toEqual([]);
 });
 
+/** A small plot, as the website sends one into a chat, where no bytes travel. */
+const PLOT = readFileSync(new URL('../../templates/r_visualization_pipeline.png', import.meta.url)).toString('base64');
 const CHAT_RUN = '66666666-6666-4666-8666-666666666666';
 
 test('a run the conversation starts lights up the steps of the open workflow, and leaves its results there', async ({ page }, testInfo) => {
@@ -480,7 +496,21 @@ test('a run the conversation starts lights up the steps of the open workflow, an
 
   f.finishRunsFromChat();
   await expect(step('normalize')).toHaveAttribute('data-status', 'completed', { timeout: 20_000 });
+  // Its picture stands on the step, then the rows of its table, both through the host.
+  await expect(step('normalize').getByRole('img', { name: 'plot.png' })).toBeVisible();
+  await expect.poll(() => step('normalize').locator('.bio-node-preview-img').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await f.show('fullscreen');
+  // The run executed the workflow as it is open here, and the chat could read that.
+  await expect(step('normalize').locator('.bio-node-preview')).not.toHaveAttribute('data-unchecked');
+  // What is not compared with the open workflow yet is hidden for a moment.
+  await page.waitForTimeout(1_200);
   await page.screenshot({ path: testInfo.outputPath('chat-run-done.png') });
+  await step('normalize').getByRole('button', { name: 'Next result' }).click();
+  await expect(step('normalize').getByRole('cell', { name: 'TP53' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('chat-run-table.png') });
+  await step('normalize').getByRole('cell', { name: 'TP53' }).click();
+  await expect(f.app.getByRole('dialog').getByRole('cell', { name: 'MYC' })).toBeVisible();
+  await page.keyboard.press('Escape');
   expect(f.requests.filter(request => request.path === '/api/runs' && request.method === 'POST')).toEqual([]);
   expect(f.browserApi).toEqual([]);
   expect(f.unknown).toEqual([]);

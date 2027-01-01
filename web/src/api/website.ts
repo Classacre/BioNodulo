@@ -97,7 +97,8 @@ async function submitRunRequest(workflowId: string, body: RunSubmit & Audited): 
 
 /** A website API failure that keeps the HTTP status (for example 404 for a deleted row). */
 export class WebsiteApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  /** `retryAfterMs`: how long a refusal for now asks the caller to wait, when it says. */
+  constructor(message: string, readonly status: number, readonly retryAfterMs?: number) {
     super(message);
     this.name = 'WebsiteApiError';
   }
@@ -108,7 +109,7 @@ export async function call<T>(path: string, init: RequestInit = {}): Promise<T> 
   const res = await websiteRequest(path, init);
   const body = (await res.json().catch(() => null)) as ApiEnvelope<T> | null;
   if (!res.ok || !body?.success) {
-    throw new WebsiteApiError(body?.error || `Website API ${path} failed (${res.status})`, res.status);
+    throw new WebsiteApiError(body?.error || `Website API ${path} failed (${res.status})`, res.status, retryAfterMs(res.headers.get('Retry-After')));
   }
   return body.data as T;
 }
@@ -178,7 +179,8 @@ export async function getCloudOutputPreview(runId: string, key: string, signal: 
   const response = await websiteRequest(`/runs/${encodeURIComponent(runId)}/outputs/preview?key=${encodeURIComponent(key)}`, { signal, headers: { 'x-team-id': teamId } });
   if (!response.ok) {
     const error = await response.json().catch(() => null) as { error?: string } | null;
-    throw new Error(error?.error || `Preview unavailable (${response.status}). Download the output instead.`);
+    throw new WebsiteApiError(error?.error || `Preview unavailable (${response.status}). Download the output instead.`, response.status,
+      retryAfterMs(response.headers.get('Retry-After')));
   }
   const content = await response.blob();
   if (content.size > 2 * 1024 * 1024) throw new Error('This output is too large to preview. Download it instead.');
@@ -194,6 +196,11 @@ export function listCloudWorkflows(): Promise<WorkflowSummary[]> {
 export async function getCloudWorkflow(id: string): Promise<Workflow> {
   const row = await call<WorkflowRow>(`/workflows/${id}`);
   return rowToWorkflow(row);
+}
+
+/** Where a workflow and the team's runs are, without reading them: the workflow's revision, and when the newest run was created. */
+export function getWorkflowPulse(id: string): Promise<{ updatedAt: string; lastRunAt: string | null }> {
+  return call(`/workflows/${id}/pulse`, { signal: AbortSignal.timeout(CLOUD_RUN_SNAPSHOT_TIMEOUT_MS) });
 }
 
 /** Create a new empty workflow row. The POST returns the full row, so this

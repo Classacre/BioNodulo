@@ -40,13 +40,15 @@ export interface McpHostBridgeInput {
 /** What the shell offers the host: full screen, when the host can give it. */
 export interface McpHostBridge {
   onHostFullscreen?: () => void;
+  /** Takes in the runs the conversation started (useConversationRuns); undefined outside an MCP host. */
+  readRuns?: () => Promise<boolean>;
 }
 
 export function useMcpHostBridge({
   activeWorkflow, cloudRestored, cloudSaveStates, teamId, openCloudWorkflow, cloudRuns, t,
 }: McpHostBridgeInput): McpHostBridge {
   const mcp = getMcpRuntime();
-  useConversationRuns({ activeWorkflow, cloudRestored, teamId, openCloudWorkflow, cloudRuns, t });
+  const readRuns = useConversationRuns({ activeWorkflow, teamId, openCloudWorkflow, cloudRuns, t });
   const setCloudRuntimeConfig = useSetAtom(cloudConfigAtom);
   const setRequestedWorkflowId = useSetAtom(requestedWorkflowIdAtom);
   const [hostRun, setHostRun] = useState<HostRunRequest>();
@@ -138,5 +140,5 @@ export function useMcpHostBridge({
   const onHostFullscreen = useMemo(() => (canFullscreen && host?.fullscreen
     ? () => { void host.fullscreen!().catch(error => toast.error(t('mcpHost.fullScreenFailed'), { message: String(error) })); }
     : undefined), [canFullscreen, host, t]);
-  return { onHostFullscreen };
+  return { onHostFullscreen, readRuns: mcp && readRuns };
 }

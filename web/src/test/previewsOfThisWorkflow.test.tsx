@@ -210,7 +210,8 @@ describe('a step shows only its own preview, not that of a step with its id insi
     const inside = () => preview('sort', '/runs/live/group/sort/inner.png', 'group/sort');
     if (order === 'before') {
       inside();
-      expect(previewName()).toBeNull();
+      // What stands there is the output of the canvas step itself.
+      expect(previewName()).toBe('own.png');
     }
     preview('sort', '/runs/live/sort/own.png');
     if (order === 'after') inside();

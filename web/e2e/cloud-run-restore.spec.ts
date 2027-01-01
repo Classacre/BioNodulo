@@ -200,9 +200,9 @@ test('the start of a run is told step by step, also after a reload, in Spanish a
   const at = (seconds: number) => new Date(began + seconds * 1000).toISOString();
   const ashburn = { provider: 'oci', region: 'us-ashburn-1' };
   const search = (from: number) => [{ code: 'sent', at: at(from) }, { code: 'looking', at: at(from + 3) }, { code: 'trying', at: at(from + 15), ...ashburn }];
-  const machine = (from: number) => [...search(from), { code: 'machine', at: at(from + 110), ...ashburn }, { code: 'image', at: at(from + 112) },
+  const machine = (from: number) => [...search(from), { code: 'machine', at: at(from + 110), charged: true, ...ashburn }, { code: 'image', at: at(from + 112) },
     { code: 'image_ready', at: at(from + 153), seconds: 41 }, { code: 'guard', at: at(from + 154) }];
-  const started = (from: number) => [...machine(from), { code: 'worker', at: at(from + 160) }, { code: 'started', at: at(from + 235), seconds: 125 }];
+  const started = (from: number) => [...machine(from), { code: 'worker', at: at(from + 160) }, { code: 'started', at: at(from + 235), seconds: 125, charged: true }];
   // A batch of three, and a run of another workflow.
   const starts: Record<string, Array<Record<string, unknown>>> = {
     'batch-1': machine(-160), 'batch-2': [...search(-150), { code: 'waiting', at: at(-100) }], 'batch-3': search(-140),
@@ -219,7 +219,7 @@ test('the start of a run is told step by step, also after a reload, in Spanish a
     };
   };
   const run = (id: string) => () => ({
-    ...summary(id), errorMessage: null, startup: { steps: starts[id], ...(batch === 'completed' && id === 'batch-3' ? { waited: 95 } : {}) },
+    ...summary(id), errorMessage: null, startup: { steps: starts[id], chargedSeconds: 0, ...(batch === 'completed' && id === 'batch-3' ? { waited: 95 } : {}) },
     workflowContext: { schemaVersion: 1, workflowName: summary(id).workflowName, executionNodeIds: ['run-second'] },
     // What editors without the steps read.
     logs: '[start-up] Your machine is ready at Oracle Cloud, us-ashburn-1.', logsLength: 63,
@@ -251,10 +251,11 @@ test('the start of a run is told step by step, also after a reload, in Spanish a
   await toggleHistory(page);
   const card = (name: string) => drawer.locator('.queue-run-card').filter({ hasText: name });
   await expect(card('(1/3)').locator('.run-startup-step')).toContainText(/Checking that your run is sealed off from the machine and its network\.\d:\d\d/);
-  await expect(card('(2/3)').locator('.run-startup-step')).toContainText('No machine is free right now. Trying again.');
+  await expect(card('(2/3)').locator('.run-startup-step')).toContainText('No machine is available right now. Trying again. Looking for a machine is free.');
   await page.locator('nav.left-rail').getByRole('button', { name: /^Console/ }).click();
   await logs.getByRole('button', { name: 'Expand All', exact: true }).click();
   await expect(logs).toContainText('The worker is loaded (41 s).');
+  await expect(logs).toContainText('Its start-up is charged from that moment on.');
   await expect(logs).not.toContainText('[start-up]');
   await expect(logs).not.toContainText('Cloud runner is up');
   await picture('start');
@@ -264,9 +265,9 @@ test('the start of a run is told step by step, also after a reload, in Spanish a
   batch = 'running';
   await page.clock.fastForward(20_001);
   await expect(drawer.locator('.run-startup-step')).toHaveCount(0);
-  await expect(logs).toContainText('The run has started. The machine took 2 min 05 s to start.');
+  await expect(logs).toContainText('The run has started. The machine took 2 min 05 s to start, which is charged.');
   await expect(page.locator('.island-peek-line')).toHaveCount(0);
-  starts['batch-3'].push({ code: 'machine', at: at(200), provider: 'aws', region: 'us-east-1', again: true }, { code: 'started', at: at(290), again: true });
+  starts['batch-3'].push({ code: 'machine', at: at(200), provider: 'aws', region: 'us-east-1', again: true, charged: false }, { code: 'started', at: at(290), again: true, charged: false });
   batch = 'completed';
   await page.clock.fastForward(20_001);
   await expect(card('(1/3)').locator('.run-row-duration')).toHaveText('Start-up 2 min 05 s, work 7 min 00 s');
@@ -282,8 +283,8 @@ test('the start of a run is told step by step, also after a reload, in Spanish a
   await expect(card('(3/3)').locator('.run-row-duration')).toHaveText('Arranque 2 min 05 s, trabajo 5 min 25 s, espera 1 min 35 s');
   await page.locator('nav.left-rail').getByRole('button', { name: /^Consola/ }).click();
   await logs.getByRole('button', { name: 'Expandir todo', exact: true }).click();
-  await expect(logs).toContainText('Una máquina nueva está lista en AWS, us-east-1.');
-  await expect(logs).toContainText('Probando Oracle Cloud, us-ashburn-1.');
+  await expect(logs).toContainText('Una máquina nueva está lista en AWS, us-east-1. Su arranque es gratis.');
+  await expect(logs).toContainText('Probando Oracle Cloud, us-ashburn-1. Buscar una máquina es gratis.');
   await page.clock.fastForward(1_600);
   await expect(page.locator('.island-peek-line .run-startup-step')).toBeVisible();
   await picture('inicio');

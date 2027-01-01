@@ -32,7 +32,6 @@ import { workflowDocuments } from './documents';
 import {
   createRequestId, emptyWorkflow, isSubstantiveDraft, noteDroppedLinks, openedFromOutside, workflowSaveKey, type OpenWorkflow,
 } from './openWorkflow';
-import { useMcpRevisionPoller } from './useMcpRevisionPoller';
 
 /** The tab state the cloud session reads and rewrites. */
 export interface WorkflowTabs {
@@ -516,9 +515,9 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
    * The row's content replaces the tab's, whatever the tab held. The tab's
    * open room gets it too: a later edit writes only what it changed.
    */
-  const adopt = useCallback((row: Workflow, revision?: string) => {
+  const adopt = useCallback((row: Workflow, revision?: string, elsewhere?: boolean) => {
     const { workflow: remote, dropped } = openedFromOutside(row);
-    workflowDocuments.contentReplaced(remote.id, current.current.find(wf => wf.id === remote.id));
+    workflowDocuments.contentReplaced(remote.id, current.current.find(wf => wf.id === remote.id), elsewhere);
     queue.adopt(remote, revision, dropped > 0, row);
     setWorkflows(previous => previous.map(wf => wf.id === remote.id ? remote : wf));
     if (getDefaultStore().get(collabRoomIdAtom) === remote.id) collabRoom.current?.replaceWorkflow(remote);
@@ -624,9 +623,8 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   /** Names the tab that is in a live room with someone else in it, or none. */
   const setShared = useCallback((id: string | null) => queue.setShared(id), [queue]);
 
-  useMcpRevisionPoller({
-    activeId: workflows[activeIndex]?.id, enabled: restored && !scopeChanging, queue, current, adopt,
-  });
+  // In a chat, a paid run's review checks the revision of its tab in the same store.
+  useEffect(() => getMcpRuntime()?.readTabRevisions(id => queue.revision(id)), [queue]);
 
   const masked = editorMode && scopeChanging;
   return {

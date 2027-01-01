@@ -335,8 +335,9 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
   The steps that were found to have one were changed. Tools also read configuration and model files in their own languages, which nobody looks for.
 - A provider, model and key of one's own are desktop settings. The hosted editor does not show them and its server always uses the hosted
   model, whatever a workflow or a request names.
-- The note beside the assistant's field, which says that messages go to third-party AI providers, goes by the settings this page has read. When a
-  key of one's own is taken away in another window, the note appears here only after a reload. A key of blanks counts as one there.
+- The "i" in the assistant's field, whose text says that messages go to third-party AI providers, goes by the settings this page has read. When a
+  key of one's own is taken away in another window, the "i" appears here only after a reload. A key of blanks counts as one there.
+- The text of that "i" shows under the pointer or the keyboard's focus. On a touch screen a tap opens the privacy page at once.
 - A listed host that hands a file to another host is refused with it. Figshare does, because its files lie on Amazon S3.
 - A model that is newer than the installed litellm has no price and no capability flags there. For a custom or LiteLLM-proxy endpoint a bare name that is not in its
   list needs the prefix `openai/` in the setting.
@@ -351,18 +352,20 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - A Filter Rows step that is pasted on another level keeps the old folder names, so it can match no rows.
 - The editor cannot tell who wrote a file, so a person's own file also pauses the queue modes. The newest 500 marks are kept.
 - A drop takes up to 10 files of 20 MB each.
-- The window for files reads the first 32 MB of a file, and of a result of a cloud run nothing over 2 MB. A table shows at most 600,000 rows. A JSON file that is
+- The window for files reads the first 32 MB of a file, and of a result of a cloud run at most the first 1 MB where it is over 2 MB (a picture or a page of that size is only downloaded). A table shows at most 600,000 rows. A JSON file that is
   larger, or has more than 900,000 lines when formatted, is shown as text. A PDF and a packed file are not shown, and a folder is only named.
 - **Editing files.** Only text files with a known ending and up to 5 MB, and no empty file. The names of the columns are changed in the raw text. A change of account or
   team in another window closes a file of the cloud without a question, and so does the end of the session of the computer. A file replaced on Windows takes the
   rights of its folder, not rights set on that file alone, and a second name of it (a hard link) keeps the old content.
-- Of the results of a cloud run the website shows pictures, HTML, CSV, TSV, TXT, JSON and Markdown. Any other, VCF and JSON Lines among them, can only be downloaded there.
+- Of the results of a cloud run that are text of another kind than HTML, CSV, TSV, TXT, JSON and Markdown, VCF and JSON Lines among them, the editor shows at most the first 1 MB. The list of runs has no Preview for them: they open from the step or the Files panel.
 - HTML inside a Markdown file is shown as text, and its pictures are never loaded.
-- In a chat (ChatGPT, Claude) a file of the cloud cannot be opened, only downloaded.
+- In a chat (ChatGPT, Claude) a text or table that a cloud run left opens with its first 1 MB, without the passwords found in it, and a picture up to 1 MB. A web page and an uploaded file are only downloaded.
 - A result is not called outdated when a workflow parameter was changed after the run, or a file that a step reads.
 - After a reload, a preview says "not checked" when the record of its run is gone or holds a link the editor cannot read. Another run of the step settles it.
-- After a reload, the pictures of a cloud run say "not checked" on every step that reads an uploaded file, and on those behind it.
-- The desktop app shows the results of a cloud run in the list of runs, not on the steps.
+- After a reload, the results of a cloud run say "not checked" on every step that reads an uploaded file, and on those behind it.
+- The desktop app shows the results of a cloud run on the steps until it is closed: after a restart it does not list its cloud runs.
+- A table or text in UTF-16 or Windows-1252 that a cloud run left is only named on its step, because the website gives the start of UTF-8 files only. After a run on this computer it is shown.
+- A table on a step has the room of five rows, also when it has fewer. Which result a person chose to see first is kept in one browser, for the 400 steps used last.
 - A pinned step does not make room for the results of the step above it, and a step added from the library or by a drop while others stand lower
   can move down a little to stay clear of them.
 

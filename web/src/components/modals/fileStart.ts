@@ -35,13 +35,13 @@ export function decodeText(bytes: Uint8Array, cut: boolean): { text: string; cha
   }
 }
 
-/** The first bytes of an answer. What begins as no text is not read on, unless `whole` asks for it. */
-export async function firstBytes(response: Response, whole = false): Promise<{ bytes: Uint8Array<ArrayBuffer>; cut: boolean }> {
+/** The first bytes of an answer, `most` of them. What begins as no text is not read on, unless `whole` asks for it. */
+export async function firstBytes(response: Response, whole = false, most = FILE_START_BYTES): Promise<{ bytes: Uint8Array<ArrayBuffer>; cut: boolean }> {
   const total = Number(/\/(\d+)$/.exec(response.headers.get('Content-Range') ?? '')?.[1] ?? NaN);
   const reader = response.body?.getReader();
   if (!reader) {
     const bytes = new Uint8Array(await response.arrayBuffer());
-    return { bytes: bytes.subarray(0, FILE_START_BYTES), cut: bytes.length > FILE_START_BYTES || total > bytes.length };
+    return { bytes: bytes.subarray(0, most), cut: bytes.length > most || total > bytes.length };
   }
   const parts: Uint8Array[] = [];
   let length = 0;
@@ -49,7 +49,7 @@ export async function firstBytes(response: Response, whole = false): Promise<{ b
   for (;;) {
     const { done, value } = await reader.read();
     if (done) { cut = total > length; break; }
-    const part = value.subarray(0, FILE_START_BYTES - length);
+    const part = value.subarray(0, most - length);
     parts.push(part);
     length += part.length;
     const noText = !whole && !isUtf16(parts[0]) && length - part.length < SNIFFED_BYTES && part.subarray(0, SNIFFED_BYTES).includes(0);
