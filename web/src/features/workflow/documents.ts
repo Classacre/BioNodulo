@@ -429,6 +429,7 @@ export class WorkflowDocuments {
   private readonly listeners = new Set<() => void>();
   private readonly statusListeners = new Set<() => void>();
   private readonly flushers = new Set<() => void>();
+  private readonly apartListeners = new Set<(id: string) => void>();
   private readonly leaveListeners = new Set<() => void>();
   private readonly roomTakenListeners = new Set<(id: string, revision: string) => void>();
 
@@ -896,6 +897,21 @@ export class WorkflowDocuments {
   /** Writes a pending local save now: before the page goes away, or before something reads what is stored. */
   flush(): void {
     for (const flusher of this.flushers) flusher();
+  }
+
+  /** Registers a save that can end where it is: see setApart. */
+  onSetApart(listener: (id: string) => void): () => void {
+    this.apartListeners.add(listener);
+    return () => { this.apartListeners.delete(listener); };
+  }
+
+  /**
+   * What was edited in a workflow so far is saved as it is, and the change that
+   * comes next is a save of its own: the audit log tells the assistant's
+   * proposal from what the person did before and after it.
+   */
+  setApart(id: string): void {
+    for (const listener of this.apartListeners) listener(id);
   }
 
   /** Registers work that must reach a document before another one takes its place on the canvas. */

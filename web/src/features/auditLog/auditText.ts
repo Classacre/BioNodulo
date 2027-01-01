@@ -39,9 +39,10 @@ export function stepName({ type, title }: StepRef, objectInfo: ObjectInfo, t: TF
   return objectInfo[type]?.display_name || type || t('auditLog.step');
 }
 
-export function linesOf({ action, changes, movedAgain }: ShownEntry, objectInfo: ObjectInfo, t: TFunction): Line[] {
-  const done = DONE[action];
-  const lines: Line[] = done ? [{ key: done }] : [];
+export function linesOf({ action, changes, movedAgain, sheetRows }: ShownEntry, objectInfo: ObjectInfo, t: TFunction): Line[] {
+  const done = sheetRows === undefined ? DONE[action] : sheetRows === null ? 'auditLog.sheetRanPart'
+    : sheetRows > 0 ? 'auditLog.sheetRan' : 'auditLog.sheetPrepared';
+  const lines: Line[] = done ? [{ key: done, ...(sheetRows && { values: { count: sheetRows } }) }] : [];
   if (!changes) return done ? lines : [{ key: 'auditLog.noDetails' }];
   // Several saves in a row that took each other back.
   if (isEmpty(changes)) return done ? lines : [{ key: 'auditLog.nothingLeft' }];
@@ -55,7 +56,8 @@ export function linesOf({ action, changes, movedAgain }: ShownEntry, objectInfo:
     if (settings.length > 0) lines.push({ key: 'auditLog.changed', steps: [step], settings });
     if (renamed) {
       lines.push({
-        key: step.title ? 'auditLog.titled' : 'auditLog.untitled', steps: [step],
+        // The name of a file is left out of the log: the step may have a title all the same.
+        key: step.title ? 'auditLog.titled' : step.type === 'input_file' ? 'auditLog.retitled' : 'auditLog.untitled', steps: [step],
         values: { type: stepName({ id: step.id, type: step.type }, objectInfo, t) },
       });
     }
@@ -71,14 +73,21 @@ export function linesOf({ action, changes, movedAgain }: ShownEntry, objectInfo:
   return lines;
 }
 
+/** What a reader has to know of an entry besides what was done. */
+export function notesOf({ notes }: ShownEntry): string[] {
+  return [...(notes.includes('converted') ? ['auditLog.converted'] : []), ...(notes.includes('others') ? ['auditLog.ofOthersToo'] : [])];
+}
+
 /** The names the AI apps have; one that only says it is an AI app is called so in the person's language. */
 export function appName(app: string | null, t: TFunction): string {
   if (app === null) return t('auditLog.ownAssistant');
   return app === 'AI app' ? t('auditLog.aiApp') : app;
 }
 
-export function whoName({ person, mine }: WorkflowAuditEntry, t: TFunction): string {
-  return person ?? t(mine ? 'auditLog.you' : 'auditLog.somebody');
+export function whoName({ person, mine, notes, trigger }: WorkflowAuditEntry, t: TFunction): string {
+  if (trigger) return t('auditLog.trigger');
+  const name = person ?? t(mine ? 'auditLog.you' : 'auditLog.somebody');
+  return notes.includes('others') ? t('auditLog.withOthers', { name }) : name;
 }
 
 /** A cell that a spreadsheet takes for text: a title is anybody's, and "=" at its start would be a formula. */
@@ -88,9 +97,9 @@ export function toCsv(entries: readonly ShownEntry[], objectInfo: ObjectInfo, t:
   const list = new Intl.ListFormat(language);
   const rows = entries.map(entry => [
     entry.at, whoName(entry, t), entry.app ?? '', entry.assistant ? appName(entry.app, t) : '',
-    linesOf(entry, objectInfo, t).map(({ key, steps = [], settings = [], values }) => t(key, {
+    [...linesOf(entry, objectInfo, t).map(({ key, steps = [], settings = [], values }) => t(key, {
       ...values, steps: list.format(steps.map(step => stepName(step, objectInfo, t))), settings: list.format(settings),
-    })).join('; '),
+    })), ...notesOf(entry).map(key => t(key))].join('; '),
     entry.runId ?? '',
   ]);
   const head = ['time', 'person', 'app', 'ai', 'what', 'run'].map(name => t(`auditLog.columns.${name}`));

@@ -10,7 +10,7 @@ vi.mock('./auditStores', () => ({ auditOf: () => ({ read: mocks.read }) }));
 vi.mock('../workflow/whereKept', () => ({ whereKept: mocks.kept }));
 
 const entry = (app: string | null, at = '2026-12-31T06:49:00Z') => ({
-  id: at, at, action: 'update', person: 'Ada', mine: true, app, assistant: true, changes: null, runId: null,
+  id: at, at, action: 'update', person: 'Ada', mine: true, app, assistant: true, changes: null, runId: null, notes: [],
 });
 
 beforeEach(async () => {
@@ -28,6 +28,13 @@ describe('the note in the assistant window', () => {
     expect(mocks.read).toHaveBeenCalledExactlyOnceWith({ assistant: true });
     fireEvent.click(screen.getByRole('button', { name: 'See what it did' }));
     expect(getDefaultStore().get(activeModalAtom)).toMatchObject({ id: 'audit', args: { assistantOnly: true } });
+  });
+
+  it('calls an app whose name is not known an AI app in the person\'s language', async () => {
+    await setLanguage('es');
+    mocks.read.mockResolvedValue({ entries: [entry('AI app')], next: null });
+    render(<ChatWorkNote workflowId="wf" />);
+    expect(await screen.findByText(/^Aplicación de IA trabajó en este flujo de trabajo/)).toBeInTheDocument();
   });
 
   it('is not there when only the editor\'s own assistant did something, when the log cannot be read, or off the cloud', async () => {

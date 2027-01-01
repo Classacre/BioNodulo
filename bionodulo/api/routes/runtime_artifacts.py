@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, HTTPException, Request
 
 from bionodulo.api.deps import State, require_execute_permission
+from bionodulo.api.routes.audit import log_run
 from bionodulo.api.schemas import (
     PauseRequestResolveRequest,
     WorkflowTriggerConfirmRequest,
@@ -377,6 +378,9 @@ async def evaluate_workflow_triggers(
             ),
         )
         evaluation = await runner.evaluate(now=body.now, submit_runs=body.submit_runs)
+        for submitted in evaluation["submitted_runs"]:
+            if submitted["status"] == "submitted":
+                await asyncio.to_thread(log_run, request, state, submitted["run_id"], trigger=True)
     except ValueError as exc:
         evaluation = {
             "trigger_dir": str(trigger_dir),

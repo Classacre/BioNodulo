@@ -607,6 +607,7 @@ async def chat_with_tools(
     settings_manager: Any = None,
     files: list[dict[str, str]] | None = None,
     run_queue: Any = None,
+    log_run: Callable[..., None] | None = None,
     max_tool_rounds: int | None = None,
     on_step: Callable[[ChatStep], None] | None = None,
 ) -> ChatResponse:
@@ -622,6 +623,7 @@ async def chat_with_tools(
         settings=settings,
         settings_manager=settings_manager,
         run_queue=run_queue,
+        log_run=log_run,
     )
     active_tools = [tool for tool in ALL_TOOLS if tool_available(tool.name, ctx)]
     tool_schemas = tools_to_openai_schema(active_tools)

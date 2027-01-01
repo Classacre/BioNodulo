@@ -155,19 +155,30 @@ File menu, the collaboration menu and the command list (`workflow.audit`), also 
 | | Written by | Read from |
 | --- | --- | --- |
 | Workflow in the cloud | The website, with every save | The website, `/workflows/{id}/audit` |
-| Workflow on this computer | The editor, with every write of the browser's record (`logReplaced.ts`); the backend for the runs it starts | The app's backend, `audit.db`; `/api/workflow_audit` |
+| Workflow on this computer | The editor, with every write of the browser's record (`logReplaced.ts`), and with the first one of a new workflow; the backend for the runs | The app's backend, `audit.db`; `/api/workflow_audit` |
 | Workflow joined at a host | That host's editor and backend | `/api/collab/workflows/{id}/audit` |
 
 - **It names steps and settings and never a value,** which can be a password. `workflowChanges` compares two states of a workflow. It
   exists here and at the website; `workflowChanges.cases.json` is the same table of cases in both. The app's backend refuses a field
-  it does not know.
+  it does not know. The title of an Input File step that is the name of a file is left out: it can name a patient.
 - **An AI is told apart** by `assistant` and by the name of the app. A person's own edit in the window of a chat is theirs, "in ChatGPT". The website decides both
-  by the sign-in of the app and not by anything a request says. A proposal of the editor's own assistant is noted when it is applied
-  (`assistantWork.ts`), and the next save that is accepted says so, as `byAssistant` or `assistant`. A run that the MCP package starts on this computer counts as an AI's.
+  by the sign-in of the app. What a request says can only add to the caller's own entry: `audit` in the body of a save or a run (`AuditFlags` in
+  `saveMarks.ts`; `app` comes from the MCP package, which signs in as the person). It never leaves an entry out.
+- **What the editor's own assistant makes is a save of its own.** `setApart` (`documents.ts`) sends what the person did before it and then the proposal
+  at once. `saveMarks.ts` holds the mark until a save with it is accepted. A workflow built from a paper has it too.
+- **An entry has notes:** it may hold changes of others in a live session, BioNodulo brought an older workflow up to date with it, or a sample
+  sheet did it. A sheet in the cloud saves row by row into the open workflow; the dialog shows its saves and runs as one entry, and as one that was only prepared when no
+  run started. What an AI calls a sheet is listed all the same. An edit is never saved over a row of a sheet: what was there before the sheet goes back first
+  (`put` in `cloudSaveQueue.ts`), so the entry of the edit holds nothing of the sheet.
+- **A run on this computer is in the log whoever starts it:** Run, Re-run, the assistant (as its own), the MCP package (as an AI app), a trigger (which
+  names no person). `log_run` in `bionodulo/api/routes/audit.py` writes them all. A press of Run and the entry of a restored version
+  wait up to half a second (`untilLogged.ts`), so that the change made before them comes first.
+- **A workflow on this computer begins once in its log.** One that is opened again from an earlier run or a file is new to the browser's record; the backend
+  leaves that `create` out when the log has entries of it.
 - **In a session the host's editor writes for everybody.** `othersTurns.ts` keeps apart what the room brought, so it is not put down to the host.
   A guest sees what belongs to the session that is on, and nothing from before it.
 - The dialog shows the saves of one person with less than five minutes between them as one entry. A step that came and went in between is
-  not named.
+  not named; one that was taken out and came back is named as both, since it may have lost its settings.
 - On this computer the newest 2,000 entries of each person stay for a workflow. A workflow that is removed from Recently closed takes them along. An entry that
   cannot be written disturbs no save and no run.
 

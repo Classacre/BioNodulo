@@ -146,10 +146,10 @@ class RunSizingTests(unittest.IsolatedAsyncioTestCase):
             client.return_value.post = AsyncMock(return_value={"runId": "r"})
             client.return_value.get = AsyncMock(return_value=[])
             await server.submit_run("w")
-            client.return_value.post.assert_awaited_with("/api/runs", json={"workflowId": "w"})
+            client.return_value.post.assert_awaited_with("/api/runs", json={"workflowId": "w", "audit": {"app": True}})
             await server.submit_run("w", vcpu=4, ram_gb=32)
             client.return_value.post.assert_awaited_with(
-                "/api/runs", json={"workflowId": "w", "compute": {"vcpu": 4, "ramGb": 32}})
+                "/api/runs", json={"workflowId": "w", "compute": {"vcpu": 4, "ramGb": 32}, "audit": {"app": True}})
             await server.estimate_run_cost(resource_profile="gpu", gpu_count=2)
             client.return_value.post.assert_awaited_with(
                 "/api/billing/estimate", json={"resourceProfile": "gpu", "gpuCount": 2})

@@ -194,6 +194,7 @@ describe('useWorkflow cloud submission', () => {
       inputs,
       parameters,
       undefined,
+      undefined,
     );
   });
 
@@ -214,6 +215,16 @@ describe('useWorkflow cloud submission', () => {
     expect(websiteMocks.saveCloudWorkflow.mock.calls[1][1].expectedUpdatedAt).toBe(savedRevision);
     expect(website.rows.get('cloud-1')!.name).toBe('Cloud canary v2');
     expect(submittedRows()).toEqual(['cloud-1', 'cloud-1', 'cloud-1']);
+  });
+
+  it('says of a sheet\'s row that it is one, when it creates the row, writes it and runs it', async () => {
+    const { result } = renderHook(() => useWorkflow(), { wrapper: desktopWrapper() });
+    for (const name of ['S0', 'S1']) {
+      await act(async () => { await result.current.submitRun({ ...workflow, name }, { forceCloud: true, sheetRow: true }); });
+    }
+    expect(websiteMocks.createCloudWorkflowRow.mock.calls[0][1]).toMatchObject({ audit: { sheet: true } });
+    expect(websiteMocks.saveCloudWorkflow.mock.calls[0][1]).toMatchObject({ audit: { sheet: true } });
+    expect(websiteMocks.submitCloudRun.mock.calls.map(call => call[5])).toEqual([true, true]);
   });
 
   it('creates a new row and leaves the cloud edit alone when the row changed in the cloud', async () => {

@@ -57,6 +57,12 @@ class ValidationRequest(BaseModel):
     )
 
 
+class RunAudit(BaseModel):
+    """What the audit log is told of a run. A mark that is not known is passed over, as the website does."""
+
+    sheet: bool = Field(False, description="A row of a sample sheet")
+
+
 class RunCreateRequest(BaseModel):
     """Request body for POST /runs."""
 
@@ -90,6 +96,7 @@ class RunCreateRequest(BaseModel):
         max_length=128,
         description="Id of the editor session submitting the run, returned with the run so it can recognise its own runs",
     )
+    audit: RunAudit = Field(default_factory=RunAudit, description="What the workflow's audit log says of the run besides")
 class QueueReorderRequest(BaseModel):
     """Request body for POST /queue/reorder."""
 
@@ -417,8 +424,12 @@ class AuditRequest(BaseModel):
     """Request body for POST /api/workflow_audit: what somebody did to a workflow the editor keeps."""
 
     workflow_id: str = Field(min_length=1, max_length=500)
-    action: Literal["update", "version_save", "version_restore", "version_delete"]
+    action: Literal["create", "update", "version_save", "version_restore", "version_delete"]
     changes: AuditedChanges | None = None
     assistant: bool = Field(False, description="The editor's own AI assistant did it")
     by_others: bool = Field(False, description="Somebody else in a shared session did it, not the person at this computer")
+    notes: list[Literal["others", "converted", "sheet"]] = Field(
+        default_factory=list, max_length=3,
+        description="It may hold changes of others, the editor brought the workflow up to date, a sample sheet did it",
+    )
     person: str = Field("", max_length=200, description="The person's display name, when the editor knows one")

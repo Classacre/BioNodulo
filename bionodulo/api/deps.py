@@ -61,9 +61,9 @@ def require_execute_permission(request: Request, workflow_id: str | None) -> dic
     return payload
 
 
-def _require_execute(request: Request) -> None:
-    require_execute_permission(request, None)
+def _require_execute(request: Request) -> dict[str, Any] | None:
+    return require_execute_permission(request, None)
 
 
 RequireExecute = Depends(_require_execute)
-"""The execute gate for a route that names no workflow (queue, history, retry); use as ``dependencies=[RequireExecute]``."""
+"""The execute gate for a route that names no workflow (queue, history, retry); use as ``dependencies=[RequireExecute]``, or as a parameter for who it is."""

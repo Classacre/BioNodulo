@@ -116,8 +116,8 @@ async def create_run(request: Request, state: State, body: RunCreateRequest) -> 
         force=body.no_cache,
         force_nodes=set(body.force_nodes),
     )
-    if workflow_id:
-        await asyncio.to_thread(log_run, request, state, str(workflow_id), run_id, person)
+    await asyncio.to_thread(
+        log_run, request, state, run_id, str(workflow_id or ""), person=person, sheet=body.audit.sheet)
 
     return {"run_id": run_id, "status": "queued", "name": body.name, "workflow_name": wf_name}
 
@@ -275,8 +275,10 @@ async def get_run_events(queue: RunQueueDep, run_id: str, limit: int = 1000) -> 
     return {"run_id": run_id, "events": events, "event_count": len(events)}
 
 
-@router.post("/runs/{run_id}/retry", dependencies=[RequireExecute])
-async def retry_run(queue: RunQueueDep, run_id: str) -> dict[str, Any]:
+@router.post("/runs/{run_id}/retry")
+async def retry_run(
+    request: Request, state: State, queue: RunQueueDep, run_id: str, person: dict[str, Any] | None = RequireExecute,
+) -> dict[str, Any]:
     """Retry a stored pending, running, or historic run; refused as ``POST /runs`` refuses its workflow."""
     try:
         new_run_id = await queue.retry(run_id)
@@ -284,4 +286,5 @@ async def retry_run(queue: RunQueueDep, run_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
     except RunRefusedError as exc:
         raise run_refusal_error(exc.refusal) from exc
+    await asyncio.to_thread(log_run, request, state, new_run_id, person=person)
     return {"run_id": new_run_id, "retry_of": run_id, "status": "queued"}

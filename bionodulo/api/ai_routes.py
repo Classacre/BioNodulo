@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from bionodulo.ai.hosted import (
 )
 from bionodulo.api.app_state import app_state, setting_literal
 from bionodulo.api.rate_limits import limiter
+from bionodulo.api.routes.audit import log_run
 from bionodulo.api.schemas import AIChatRequest
 
 ai_router = APIRouter()
@@ -136,6 +138,7 @@ def _chat_kwargs(request: Request, body: AIChatRequest) -> dict[str, Any]:
         "settings_manager": state.settings_manager,
         "files": [{"name": f.name, "mime_type": f.mime_type, "content": f.content} for f in body.files],
         "run_queue": state.run_queue,
+        "log_run": partial(log_run, request, state, assistant=True),
     }
 
 

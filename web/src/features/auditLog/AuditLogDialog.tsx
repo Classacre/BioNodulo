@@ -18,7 +18,7 @@ import { locateNode } from '../issues/locateNode';
 import { byDay, dayName } from '../versions/byDay';
 import { shownEntries, withPage, type ShownEntry, type WorkflowAudit } from './auditEntries';
 import { auditOf } from './auditStores';
-import { appName, linesOf, stepName, toCsv, whoName, type Line } from './auditText';
+import { appName, linesOf, notesOf, stepName, toCsv, whoName, type Line } from './auditText';
 import type { StepRef } from './workflowChanges';
 import '../../i18n/locales/en-surfaces/auditLog';
 
@@ -86,7 +86,7 @@ export default function AuditLogDialog({ workflow, objectInfo, assistantOnly = f
     };
   }, [load]);
 
-  const entries = useMemo(() => shownEntries(log?.entries ?? []), [log]);
+  const entries = useMemo(() => shownEntries(log?.entries ?? [], log?.next === null), [log]);
   const choose = (onlyAi: boolean) => {
     if (onlyAi === assistant) return;
     setAssistant(onlyAi);
@@ -229,6 +229,7 @@ function Entry({ entry, workflow, objectInfo, language, t, onGoTo }: {
       {left > 0 && (
         <p><button type="button" className="audit-more" onClick={openRest}>{t('auditLog.moreLines', { count: left })}</button></p>
       )}
+      {notesOf(entry).map(key => <p key={key} className="audit-note">{t(key)}</p>)}
     </li>
   );
 }

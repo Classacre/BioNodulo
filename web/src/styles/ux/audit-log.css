@@ -18,6 +18,7 @@
 .audit-person { min-width: 0; color: var(--text); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .audit-for { min-width: 0; overflow-wrap: anywhere; }
 .audit-entry > p { margin: 3px 0 0; color: var(--text); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.audit-entry > .audit-note { color: var(--text-2); font-size: 11px; }
 .audit-entry strong { font-weight: 600; }
 /* A step that is still there, and the rest of a long list. */
 .audit-step, .audit-more {

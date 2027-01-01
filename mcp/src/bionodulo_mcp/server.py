@@ -61,6 +61,9 @@ mcp = FastMCP(
     ),
 )
 
+# An AI calls these tools: the audit log of the workflow is told so with every change and every run.
+_BY_AN_AI: dict[str, Any] = {"audit": {"app": True}}
+
 _settings = load_settings()
 _cloud: CloudClient | None = None
 _desktop: DesktopClient | None = None
@@ -380,7 +383,7 @@ async def submit_run(
     sizing = _sizing(vcpu, ram_gb, resource_profile, gpu_count)
     if "error" in sizing:
         return {"ok": False, "error": sizing["error"]}
-    body: dict[str, Any] = {"workflowId": workflow_id, **sizing}
+    body: dict[str, Any] = {"workflowId": workflow_id, **sizing, **_BY_AN_AI}
     if parameters:
         body["parameters"] = parameters
     if inputs:
@@ -396,7 +399,7 @@ async def cancel_run(run_id: str) -> Any:
     Args:
         run_id: The run id to cancel.
     """
-    return await _cloud_client().post(f"/api/runs/{run_id}/cancel")
+    return await _cloud_client().post(f"/api/runs/{run_id}/cancel", json=_BY_AN_AI)
 
 
 # ---------------------------------------------------------------------------
@@ -468,8 +471,7 @@ async def create_workflow(
         description: Optional description.
         definition: Optional node-graph definition ({nodes: [...], edges: [...]}).
     """
-    # An AI calls this tool: the workflow's audit log says so.
-    body: dict[str, Any] = {"name": name, "byAssistant": True}
+    body: dict[str, Any] = {"name": name, **_BY_AN_AI}
     if description is not None:
         body["description"] = description
     unset: list[str] = []
@@ -510,7 +512,7 @@ async def update_workflow(
         body["definition"] = definition
     if not body:
         return {"ok": False, "error": "Provide at least one of name, description, definition"}
-    body["byAssistant"] = True
+    body.update(_BY_AN_AI)
     client = _cloud_client()
     unset: list[str] = []
     if may_hold_a_mask(definition):

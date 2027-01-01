@@ -4,6 +4,7 @@ import { logError } from '../../state/logging';
 import { openModal } from '../modals/modalRegistry';
 import { whereKept } from '../workflow/whereKept';
 import { auditOf } from './auditStores';
+import { appName } from './auditText';
 import '../../i18n/locales/en-surfaces/auditLog';
 
 /**
@@ -29,7 +30,7 @@ export function ChatWorkNote({ workflowId }: { workflowId: string }) {
   const when = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(last.at));
   return (
     <div className="ai-chat-work">
-      <p>{t('auditLog.chatWorked', { app: last.app, when })}</p>
+      <p>{t('auditLog.chatWorked', { app: appName(last.app, t), when })}</p>
       <button type="button" className="btn btn-xs" onClick={() => openModal('audit', { assistantOnly: true })}>{t('auditLog.chatWorkedShow')}</button>
     </div>
   );

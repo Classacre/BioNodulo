@@ -27,7 +27,7 @@ import { withWorkflowId } from '../../utils/workflowId';
 import { clearShareHash, readWorkflowFromHash } from '../../utils/workflowShare';
 import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { renderRecentThumbnail } from '../../utils/workflowThumbnail';
-import { assistantWork } from '../auditLog/assistantWork';
+import { saveMarks } from '../auditLog/saveMarks';
 import { foreignContent, noteForeignContent } from '../runs/foreignContent';
 import { workflowDocuments } from '../workflow/documents';
 import { noteDroppedLinks, type OpenWorkflow } from '../workflow/openWorkflow';
@@ -280,12 +280,14 @@ export function useTemplateActions({
       const next = whole();
       // The assistant made it: a queue mode does not run it before the person presses Run.
       noteForeignContent(heldTab(), next);
-      assistantWork.note(activeWorkflowId);
+      workflowDocuments.setApart(activeWorkflowId);
+      saveMarks.note(activeWorkflowId, 'assistant');
       replaceDocument(placeOf(), activeWorkflowId, next);
     };
     const openBeside = () => {
       const beside = viewedOnly(activeWorkflowRef.current, t);
       const openedId = addWorkflow(whole(), { distinctName: true });
+      saveMarks.note(openedId, 'assistant');
       foreignContent.mark(openedId);
       canvasRef.current?.frameWorkflow(openedId);
       noteOpened(0, beside);

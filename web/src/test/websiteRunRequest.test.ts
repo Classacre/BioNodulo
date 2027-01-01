@@ -63,6 +63,19 @@ describe('submitCloudRun', () => {
     });
   });
 
+  it('tells the audit log what there is to know of a save, a new workflow and a run, and nothing otherwise', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ success: true, data: { id: 'wf', name: 'w', runId: 'run-1' } })));
+    vi.stubGlobal('fetch', fetchMock);
+    const wf = { id: 'wf', name: 'w', nodes: [], edges: [] } as unknown as Workflow;
+    await saveCloudWorkflow(wf, { expectedUserId: 'u', expectedTeamId: 't', audit: { converted: true } });
+    await createCloudWorkflow('w', { workflow: wf, audit: { assistant: true } });
+    await submitCloudRun('wf', undefined, undefined, undefined, undefined, true);
+    await saveCloudWorkflow(wf, { expectedUserId: 'u', expectedTeamId: 't' });
+    await submitCloudRun('wf');
+    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).audit)).toEqual([
+      { converted: true }, { assistant: true }, { sheet: true }, undefined, undefined]);
+  });
+
   it('sends parameters and the canonical nested file manifest', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       success: true,

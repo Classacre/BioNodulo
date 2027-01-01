@@ -9,6 +9,7 @@ import type { Workflow as WorkflowDocument } from '@bionodulo/contract';
 import { collabHostOf } from '../../api/remoteBase';
 import { isTunnelGuest } from '../../auth/identity';
 import { logError } from '../../state/logging';
+import type { Workflow } from '../../types';
 import type { Replaced } from '../workflow/localWorkflowStore';
 import { normalizeWorkflow, workflowSaveKey } from '../workflow/openWorkflow';
 import { keepOnThisComputer } from './versionStores';
@@ -21,7 +22,7 @@ const nextAt = new Map<string, number>();
 const nextBeforeOthersAt = new Map<string, number>();
 
 /** Whether a workflow only got another name or description, which are no part of a version. */
-function onlyWords([before, now]: Replaced): boolean {
+function onlyWords(before: Workflow, now: Workflow): boolean {
   return workflowSaveKey({ ...normalizeWorkflow(before), name: now.name, description: now.description }) === workflowSaveKey(now);
 }
 
@@ -34,10 +35,12 @@ function onlyWords([before, now]: Replaced): boolean {
 export function keepReplaced(replaced: readonly Replaced[], savedAt?: string, takenByOthers: ReadonlySet<string> = new Set()): void {
   // To the host's backend a tunnel guest is a visitor. A workflow joined at another host has its versions there.
   if (isTunnelGuest()) return;
-  for (const change of replaced) {
-    const [workflow, { id }] = change;
+  for (const [workflow, now] of replaced) {
+    // A new workflow replaced nothing.
+    if (!workflow) continue;
+    const { id } = now;
     const taken = takenByOthers.has(id);
-    if (collabHostOf(id) || Date.now() < ((taken ? nextBeforeOthersAt : nextAt).get(id) ?? 0) || onlyWords(change)) continue;
+    if (collabHostOf(id) || Date.now() < ((taken ? nextBeforeOthersAt : nextAt).get(id) ?? 0) || onlyWords(workflow, now)) continue;
     nextAt.set(id, Date.now() + AFTER_FAILURE_MS);
     if (taken) nextBeforeOthersAt.set(id, Date.now() + BEFORE_OTHERS_MS);
     keepOnThisComputer(workflow as unknown as WorkflowDocument, {

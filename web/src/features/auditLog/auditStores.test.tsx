@@ -10,10 +10,11 @@ import { useWorkflow } from '../../hooks/workflow/useWorkflow';
 import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { collabSessionAtom, IDLE_COLLAB_SESSION } from '../../state/collabSession';
 import type { Workflow, WorkflowNode } from '../../types';
+import { workflowDocuments } from '../workflow/documents';
 import { LOCAL_SAVE_DELAY_MS, LOCAL_WORKFLOWS_KEY } from '../workflow/localWorkflowStore';
-import { assistantWork } from './assistantWork';
 import { auditOf } from './auditStores';
 import { noteOthersTurn, takeOthersTurns } from './othersTurns';
+import { saveMarks } from './saveMarks';
 import '../../i18n';
 
 vi.mock('../../state/logging', () => ({ logError: vi.fn() }));
@@ -44,7 +45,7 @@ afterEach(() => {
 });
 
 const entry = (id: string, more: object = {}) => (
-  { id, at: '2026-12-31T10:00:00Z', action: 'update', person: null, mine: true, app: null, assistant: false, changes: null, runId: null, ...more });
+  { id, at: '2026-12-31T10:00:00Z', action: 'update', person: null, mine: true, app: null, assistant: false, changes: null, runId: null, notes: [], ...more });
 const reader = (id: string) => {
   const kept = auditOf(id);
   if (!kept.read) throw new Error(kept.why);
@@ -82,14 +83,18 @@ describe('the log is read', () => {
     const rows = [
       row('a', 9), row('b', 8, { user_id: 'others', user_name: '', action: 'update', payload: { changes } }),
       row('c', 7, { user_id: 'host', user_name: 'Ada', action: 'update', payload: { changes, assistant: true } }),
-      row('d', 6, { user_id: 'host', user_name: 'Ada', action: 'run_submit', target_type: 'run', target_id: 'run-1', payload: {} }),
+      row('d', 6, { user_id: 'host', user_name: 'Ada', action: 'run_submit', target_type: 'run', target_id: 'run-1', payload: { notes: ['sheet'] } }),
+      row('e', 5, { user_id: 'trigger', user_name: '', action: 'run_submit', target_type: 'run', target_id: 'run-0', payload: {} }),
     ];
     answer = { body: { entries: rows, count: 4 } };
     const page = await reader('wf')({ assistant: false });
     expect(page.next).toBeNull();
     expect(page.entries.map(({ id, action, person, mine, assistant, runId }) => [id, action, person, mine, assistant, runId])).toEqual([
       ['a', 'version_save', 'Grace', true, false, null], ['b', 'update', null, false, false, null],
-      ['c', 'update', 'Ada', false, true, null], ['d', 'run_submit', 'Ada', false, false, 'run-1']]);
+      ['c', 'update', 'Ada', false, true, null], ['d', 'run_submit', 'Ada', false, false, 'run-1'],
+      ['e', 'run_submit', null, false, false, 'run-0']]);
+    expect(page.entries.map(({ notes, trigger }) => [notes.join(), trigger])).toEqual([
+      ['', undefined], ['', undefined], ['', undefined], ['sheet', undefined], ['', true]]);
     expect(page.entries[1].changes).toEqual(changes);
     expect((await reader('wf')({ assistant: true })).entries.map(({ id }) => id)).toEqual(['c']);
 
@@ -105,6 +110,16 @@ describe('the log is read', () => {
 });
 
 describe('the log of a workflow on this computer', () => {
+  /** Every entry by its action, with the steps it adds. */
+  const entries = () => sent.filter(request => request.method === 'POST' && request.url.endsWith('/api/workflow_audit')).map(({ body }) => {
+    const { action, changes, assistant } = body as { action: string; changes?: { added: Array<{ id: string }> }; assistant?: boolean };
+    return [action, changes?.added.map(({ id }) => id).join() ?? null, assistant ?? false];
+  });
+  const settled = async () => {
+    await act(async () => { await vi.advanceTimersByTimeAsync(LOCAL_SAVE_DELAY_MS); });
+    await vi.dynamicImportSettled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  };
   const written = () => sent.filter(request => request.method === 'POST' && request.url.endsWith('/api/workflow_audit')).map(({ body }) => {
     const { workflow_id: id, action, changes, ...who } = body as { workflow_id: string; action: string; changes: { added: Array<{ id: string }>; removed: Array<{ id: string }>; changed: Array<{ id: string; params: string[] }> } };
     expect([id, action]).toEqual(['wf', 'update']);
@@ -124,11 +139,8 @@ describe('the log of a workflow on this computer', () => {
       fromRoom: (change: (nodes: WorkflowNode[]) => WorkflowNode[]) => act(() => {
         result.current.updateWorkflowFromRoom('wf', tab => ({ nodes: change(tab.nodes) }));
       }),
-      stored: async () => {
-        await act(async () => { await vi.advanceTimersByTimeAsync(LOCAL_SAVE_DELAY_MS); });
-        await vi.dynamicImportSettled();
-        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-      },
+      stored: settled,
+      editor: result,
     };
   }
 
@@ -147,20 +159,102 @@ describe('the log of a workflow on this computer', () => {
 
   it('says which write takes a proposal of the assistant along', async () => {
     const { edit, stored } = openEditor(node('a'));
-    assistantWork.note('wf');
+    saveMarks.note('wf', 'assistant');
     edit(nodes => [...nodes, node('b')]);
     await stored();
     edit(nodes => [...nodes, node('c')]);
     await stored();
     expect(written()).toEqual([['+b -', { person: '', assistant: true }], ['+c -', { person: '' }]]);
     // One that was taken back before the write leaves no mark on the next edit.
-    assistantWork.note('wf');
+    saveMarks.note('wf', 'assistant');
     edit(nodes => [...nodes, node('d')]);
     edit(nodes => nodes.filter(item => item.id !== 'd'));
     await stored();
     edit(nodes => [...nodes, node('e')]);
     await stored();
     expect(written().slice(2)).toEqual([['+e -', { person: '' }]]);
+  });
+
+  it('begins with what a workflow holds when it is first stored, as the assistant\'s when that made it', async () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useWorkflow());
+    const id = result.current.activeWorkflow.id;
+    // A new installation: the blank tab was never stored.
+    act(() => {
+      workflowDocuments.setApart(id);
+      saveMarks.note(id, 'assistant');
+      result.current.setWorkflow(0, tab => ({ ...tab, nodes: [node('made')] }));
+    });
+    await settled();
+    act(() => { result.current.addWorkflow({ ...result.current.activeWorkflow, id: 'template', nodes: [node('a'), node('b')] }); });
+    act(() => result.current.addTab());
+    await settled();
+    act(() => result.current.setWorkflow(0, tab => ({ ...tab, nodes: [...tab.nodes, node('by-hand')] })));
+    await settled();
+    expect(entries()).toEqual([['create', 'made', true], ['create', 'a,b', false], ['create', null, false], ['update', 'by-hand', false]]);
+  });
+
+  it('does not begin again for a tab back from the recently closed ones', async () => {
+    const { editor, stored } = openEditor(node('a'));
+    const closed = editor.current.activeWorkflow;
+    act(() => editor.current.closeTabs(['wf']));
+    await stored();
+    await act(async () => { await editor.current.reopenTabs([{ id: 'wf', name: 'Mine', index: 0, workflow: closed, closedAt: 0 } as never]); });
+    await stored();
+    expect(editor.current.workflows.map(({ id }) => id)).toContain('wf');
+    expect(entries().filter(([, added]) => added === 'a')).toEqual([]);
+  });
+
+  it('has the proposal apart from what the person does right before and after it', async () => {
+    const { edit, stored, editor } = openEditor(node('a'));
+    edit(nodes => [...nodes, node('before')]);
+    act(() => {
+      workflowDocuments.setApart('wf');
+      saveMarks.note('wf', 'assistant');
+      editor.current.setWorkflow(0, tab => ({ ...tab, nodes: [...tab.nodes, node('made')] }));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    edit(nodes => [...nodes, node('after')]);
+    await stored();
+    expect(entries()).toEqual([['update', 'before', false], ['update', 'made', true], ['update', 'after', false]]);
+  });
+
+  it('marks the copy that keeps the assistant\'s change when another window overtook the tab', async () => {
+    const { edit, stored, editor } = openEditor(node('a'));
+    const record = JSON.parse(localStorage.getItem(LOCAL_WORKFLOWS_KEY)!) as { workflows: Workflow[]; revisions: object };
+    localStorage.setItem(LOCAL_WORKFLOWS_KEY, JSON.stringify({
+      ...record, workflows: [{ ...record.workflows[0], nodes: [node('theirs')] }], revisions: { wf: 'elsewhere' } }));
+    saveMarks.note('wf', 'assistant');
+    edit(nodes => [...nodes, node('made')]);
+    await act(async () => { await editor.current.saveAsCopy('wf'); });
+    await stored();
+    expect(entries()).toEqual([['create', 'a,made', true]]);
+  });
+
+  it('lists the change a run goes with before the run', async () => {
+    const { edit, editor } = openEditor(node('a'));
+    answer = { body: { run_id: 'r' } };
+    edit(nodes => [...nodes, node('b')]);
+    let started = false;
+    act(() => { void editor.current.submitRun(editor.current.activeWorkflow, { sheetRow: true }).then(() => { started = true; }); });
+    await vi.dynamicImportSettled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(started).toBe(true);
+    const order = sent.filter(({ url }) => /workflow_audit|runs/.test(url));
+    expect(order.map(({ url }) => url.replace(/.*\/api/, ''))).toEqual(['/workflow_audit', '/runs']);
+    expect(order[1].body!.audit).toEqual({ sheet: true });
+  });
+
+  it('does not hold a run up for an entry that does not get written', async () => {
+    const { edit, editor } = openEditor(node('a'));
+    vi.mocked(fetch).mockImplementation(async input => (String(input).includes('workflow_audit') ? new Promise(() => undefined)
+      : new Response('{"run_id":"r"}', { status: 200 })));
+    edit(nodes => [...nodes, node('b')]);
+    let started = false;
+    act(() => { void editor.current.submitRun(editor.current.activeWorkflow).then(() => { started = true; }); });
+    await vi.dynamicImportSettled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(started).toBe(true);
   });
 
   it('counts a change of the room once, also when React works it out twice', () => {

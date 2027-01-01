@@ -25,7 +25,7 @@ function queryOf({ before, assistant }: Parameters<ReadAudit>[0], more: Record<s
 /** An entry as the routes of a session answer it. */
 interface RoomEntry {
   id: string; user_id: string; user_name: string; action: string; performed_at: string; target_type: string; target_id: string;
-  payload: { changes?: WorkflowChanges; assistant?: boolean; app?: string };
+  payload: { changes?: WorkflowChanges; assistant?: boolean; app?: string; notes?: WorkflowAuditEntry['notes'] };
 }
 
 /** The host's route knows no page and no AI: the moment of the last entry comes once more, and what an AI did is picked out here. */
@@ -39,7 +39,9 @@ async function atHost(id: string, { before, assistant }: Parameters<ReadAudit>[0
     id: row.id, at: row.performed_at, action: row.action as WorkflowAuditEntry['action'],
     person: row.user_name || null, mine: row.user_id === me,
     app: row.payload.app ?? null, assistant: row.payload.assistant === true, changes: row.payload.changes ?? null,
-    runId: row.target_type === 'run' ? row.target_id : null,
+    runId: row.target_type === 'run' ? row.target_id : null, notes: row.payload.notes ?? [],
+    // TRIGGER in bionodulo/collab/audit.py.
+    ...(row.user_id === 'trigger' && { trigger: true as const }),
   }));
   return {
     entries: assistant ? entries.filter(entry => entry.assistant) : entries,

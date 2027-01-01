@@ -31,6 +31,9 @@ KEPT = 2000
 # arrive: that it was not its own person is all it knows.
 OTHERS = "others"
 
+# ``user_id`` of a run that a trigger started: no person pressed anything.
+TRIGGER = "trigger"
+
 # ---------------------------------------------------------------------------
 # Audit entry dataclass
 # ---------------------------------------------------------------------------
@@ -44,15 +47,16 @@ class AuditEntry:
         id: Unique entry UUID.
         workflow_id: The workflow the action occurred on.
         user_id: The user who performed the action (from JWT sub); empty for
-                the person at this computer, outside a room, and OTHERS.
+                the person at this computer, outside a room, OTHERS and TRIGGER.
         user_name: Human-readable display name.
-        action: update, version_save, version_restore, version_delete, run_submit.
+        action: create, update, version_save, version_restore, version_delete, run_submit.
         target_type: Kind of target — workflow or run.
         target_id: Specific target identifier.
         payload: ``changes`` (what an edit changed), ``assistant`` (an AI did
-                it) and ``app`` (its name), ``session`` (the shared session it
-                belongs to, which is all that its guests see), and what the
-                room says of a version.
+                it) and ``app`` (its name), ``notes`` (what else there is to know
+                of it, as the website's log has them), ``session`` (the shared
+                session it belongs to, which is all that its guests see), and
+                what the room says of a version.
         performed_at: ISO-8601 timestamp.
     """
 

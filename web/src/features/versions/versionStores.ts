@@ -15,6 +15,9 @@ import { call, rowToWorkflow, WebsiteApiError } from '../../api/website';
 import { getCommandContext, type CommandServices } from '../../commands/context';
 import { collabRoom, collabRoomIdAtom } from '../../state/collabSession';
 import { logHere } from '../auditLog/logHere';
+import { noteLoggedTurn } from '../auditLog/othersTurns';
+import { untilLogged } from '../auditLog/untilLogged';
+import { workflowChanges } from '../auditLog/workflowChanges';
 import { noteForeignContent } from '../runs/foreignContent';
 import type { CloudRows } from '../workflow/cloudSaveQueue';
 import { workflowDocuments } from '../workflow/documents';
@@ -74,8 +77,8 @@ async function asked<T>(request: Promise<T>): Promise<T> {
   }
 }
 
-/** Puts what a version holds into the open tab, as one undo step, and into its room. */
-function putIntoTab(id: string, held: Record<string, unknown>): void {
+/** Puts what a version holds into the open tab, as one undo step, and into its room; the workflow before and after it. */
+function putIntoTab(id: string, held: Record<string, unknown>): { before: OpenWorkflow; next: OpenWorkflow } {
   const before = openTab(id);
   const { workflow: next, dropped } = withVersion(before, held);
   workflowDocuments.contentReplaced(id);
@@ -85,6 +88,7 @@ function putIntoTab(id: string, held: Record<string, unknown>): void {
   services().replaceOpenWorkflow(next);
   frameIfRebuilt(before, next);
   noteDroppedLinks(id, next.name, dropped);
+  return { before, next };
 }
 
 /** Whether a restore would change the open tab at all. */
@@ -170,12 +174,12 @@ function ownVersions(id: string): VersionStore {
     read,
     save: async name => {
       await asked(keepOnThisComputer(document(), { kind: 'named', name }));
-      logHere(id, 'version_save');
+      void logHere(id, 'version_save');
     },
     rename: async (versionId, name) => { await asked(apiRequest(one(versionId), { method: 'PUT', json: { name } })); },
     remove: async versionId => {
       await asked(apiDelete(one(versionId)));
-      logHere(id, 'version_delete');
+      void logHere(id, 'version_delete');
     },
     restore: async versionId => {
       const held = await read(versionId);
@@ -184,8 +188,14 @@ function ownVersions(id: string): VersionStore {
       await keepOnThisComputer(document(), {
         kind: 'before_restore', ...(savedAt ? { saved_at: new Date(savedAt).toISOString() } : {}),
       });
-      putIntoTab(id, held);
-      logHere(id, 'version_restore');
+      // What the person did before is an entry of its own, and the restore says itself what it changed.
+      workflowDocuments.flush();
+      const logged = untilLogged();
+      const { before, next } = putIntoTab(id, held);
+      noteLoggedTurn(id, before, next);
+      // Behind the entry of what the person did before.
+      await logged;
+      void logHere(id, 'version_restore', { changes: workflowChanges(before, next) ?? undefined });
       return true;
     },
   };

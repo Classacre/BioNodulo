@@ -21,7 +21,7 @@ from bionodulo.api.app_state import AppState
 from bionodulo.api.collab_dependencies import session_of
 from bionodulo.api.deps import RequireExecute, State, setting_bool
 from bionodulo.api.schemas import AuditRequest
-from bionodulo.collab.audit import OTHERS, AuditEntry
+from bionodulo.collab.audit import OTHERS, TRIGGER, AuditEntry
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ def _session(request: Request, workflow_id: str) -> dict[str, str]:
 
 def _listed(state: AppState, entry: AuditEntry) -> dict[str, Any]:
     mine = entry.user_id == "" or (
-        entry.user_id != OTHERS and bool(state.permission_checker.can_share(entry.workflow_id, entry.user_id)))
+        entry.user_id not in (OTHERS, TRIGGER) and bool(state.permission_checker.can_share(entry.workflow_id, entry.user_id)))
     return {
         "id": entry.id,
         "at": entry.performed_at,
@@ -47,6 +47,9 @@ def _listed(state: AppState, entry: AuditEntry) -> dict[str, Any]:
         "assistant": bool(entry.payload.get("assistant")),
         "changes": entry.payload.get("changes"),
         "runId": entry.target_id if entry.target_type == "run" else None,
+        "notes": entry.payload.get("notes", []),
+        # Only here: the website starts no run by a trigger.
+        **({"trigger": True} if entry.user_id == TRIGGER else {}),
     }
 
 
@@ -67,6 +70,9 @@ def list_workflow_audit(
 @router.post("", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def add_to_workflow_audit(request: Request, state: State, body: AuditRequest) -> None:
     """Add what the editor saw somebody do to a workflow."""
+    # One that is opened again, from an earlier run or a file, is new to the editor's record and not to its log.
+    if body.action == "create" and state.audit_logger.read(body.workflow_id, limit=1):
+        return
     state.audit_logger.write(AuditEntry(
         workflow_id=body.workflow_id,
         user_id=OTHERS if body.by_others else "",
@@ -77,6 +83,7 @@ def add_to_workflow_audit(request: Request, state: State, body: AuditRequest) ->
         payload={
             **({"changes": body.changes.model_dump(exclude_none=True)} if body.changes else {}),
             **({"assistant": True} if body.assistant else {}),
+            **({"notes": body.notes} if body.notes else {}),
             **_session(request, body.workflow_id),
         },
     ))
@@ -88,23 +95,35 @@ def delete_workflow_audit(state: State, workflow_id: str) -> None:
     state.audit_logger.delete_of(workflow_id)
 
 
-def log_run(request: Request, state: AppState, workflow_id: str, run_id: str, person: dict[str, Any] | None) -> None:
-    """Add a run that started. It is on its way: a log that cannot be opened does not take it back.
+def log_run(
+    request: Request, state: AppState, run_id: str, workflow_id: str | None = None, *,
+    person: dict[str, Any] | None = None, assistant: bool = False, trigger: bool = False, sheet: bool = False,
+) -> None:
+    """Add a run that started, however it did. It is on its way: a log that cannot be opened does not take it back.
 
-    An AI program starts runs on this computer through the MCP package, which
-    names itself in every request.
+    Everything that starts a run calls this; what a restart goes on with by
+    itself (``RunQueue.recover``) is in the run list only. Without *workflow_id* the
+    queue is asked which workflow the run is of; one without an id has no log.
+    ``assistant``: the editor's own AI assistant started it. An AI program
+    starts runs on this computer through the MCP package, which names itself
+    in every request. ``trigger``: no person is named, whoever evaluated it.
     """
+    if workflow_id is None:
+        workflow_id = (state.require_run_queue().get_run(run_id) or {}).get("workflow_id")
+    if not workflow_id:
+        return
     by_program = "BioNodulo-MCP" in request.headers.get("user-agent", "")
     try:
         state.audit_logger.write(AuditEntry(
             workflow_id=workflow_id,
-            user_id=str((person or {}).get("sub") or ""),
+            user_id=TRIGGER if trigger else str((person or {}).get("sub") or ""),
             user_name=str((person or {}).get("name") or ""),
             action="run_submit",
             target_type="run",
             target_id=run_id,
             payload={
-                **({"assistant": True, "app": "AI app"} if by_program else {}),
+                **({"assistant": True, "app": "AI app"} if by_program else {"assistant": True} if assistant else {}),
+                **({"notes": ["sheet"]} if sheet else {}),
                 **_session(request, workflow_id),
             },
         ))

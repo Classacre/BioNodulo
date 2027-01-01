@@ -21,7 +21,10 @@ vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 import { submitCloudRun, type RunOptions } from '../api/runs';
 import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition } from '../api/website';
 import type { SampleSheetRun } from '../components/modals/BatchSampleSheetModal';
+import { saveMarks } from '../features/auditLog/saveMarks';
+import { workflowChanges, type WorkflowChanges } from '../features/auditLog/workflowChanges';
 import { haltSubmission, submitWorkflowRun, type RunSubmissionHost } from '../features/runs/runSubmission';
+import { workflowDocuments } from '../features/workflow/documents';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import { setLanguage } from '../i18n';
 import { cloudConfigAtom, computeSpecAtom } from '../state/appAtoms';
@@ -212,7 +215,7 @@ describe('the uploads of a sheet', () => {
 
     expect(listing.verifyCloudUploads).not.toHaveBeenCalled();
     expect(submit.mock.calls.map(([, options]) => options)).toEqual([
-      { name: 'S0', parameters: {}, no_cache: false }, { name: 'S1', parameters: {}, no_cache: false },
+      { name: 'S0', parameters: {}, no_cache: false, sheetRow: true }, { name: 'S1', parameters: {}, no_cache: false, sheetRow: true },
     ]);
   });
 });
@@ -331,22 +334,32 @@ function websiteRow(initial: Workflow, reading: number) {
   });
   let held = stored(initial);
   const saves: string[] = [];
+  /** What the audit log was told of each save, and of each run. */
+  const told: string[] = [];
+  /** The entries the website makes of the saves: what each was told, and what differs between the row before it and after it. */
+  const entries: Array<[told: string, changes: WorkflowChanges | null]> = [];
+  const document = ({ name, description, definition }: WorkflowRow) => ({ ...definition, name, description });
   const read: string[] = [];
   website.listCloudWorkflows.mockImplementation(async () => [{ id: 'wf', name: held.name, description: null }]);
   website.getCloudWorkflow.mockImplementation(async () => rowToWorkflow(structuredClone(held)));
-  website.saveCloudWorkflow.mockImplementation(async (wf: Workflow, context?: { expectedUpdatedAt?: string }) => {
+  website.saveCloudWorkflow.mockImplementation(async (wf: Workflow, context?: { expectedUpdatedAt?: string; audit?: object }) => {
     if (context?.expectedUpdatedAt !== held.updatedAt) throw new WebsiteApiError('Workflow changed since it was opened.', 409);
+    const before = held;
     held = stored(wf);
     saves.push(wf.name);
+    const audit = Object.keys(context.audit ?? {}).join();
+    told.push(`${wf.name}:${audit}`);
+    entries.push([audit, workflowChanges(document(before), document(held))]);
     return structuredClone(held);
   });
-  website.submitCloudRun.mockImplementation(async (id: string, _compute: unknown, _inputs: unknown, _parameters: unknown, expected?: string) => {
+  website.submitCloudRun.mockImplementation(async (id: string, _compute: unknown, _inputs: unknown, _parameters: unknown, expected?: string, sheet?: boolean) => {
     await new Promise(resolve => { setTimeout(resolve, reading); });
     if (expected !== held.updatedAt) throw new CloudRunSubmissionError('Workflow changed after run review.', false, id, 409);
     read.push(held.name);
+    told.push(`run${sheet ? ':sheet' : ''}`);
     return { runId: `run-${read.length}` };
   });
-  return { saves, read, name: () => held.name, file: () => (held.definition as unknown as Workflow).nodes[0].params?.file };
+  return { saves, told, entries, read, name: () => held.name, file: () => (held.definition as unknown as Workflow).nodes[0].params?.file };
 }
 
 describe('the cloud workflow behind a sheet', () => {
@@ -387,6 +400,14 @@ describe('the cloud workflow behind a sheet', () => {
     expect(started()).toEqual(['run-1', 'run-2', 'run-3']);
     expect(site.read).toEqual(['S0', 'S1', 'S2']);
     expect([site.name(), site.file()]).toEqual(['Mine', 'uploads/t/open__reads.fq']);
+    // None of it is an edit of the person's.
+    expect(site.told).toEqual(['S0:sheet', 'run:sheet', 'S1:sheet', 'run:sheet', 'S2:sheet', 'run:sheet', 'Mine:sheet']);
+    // Going back to this content later is one.
+    act(() => hook.result.current.updateWorkflow(0, { name: 'Other' }));
+    await after(5000);
+    act(() => hook.result.current.updateWorkflow(0, { name: 'Mine' }));
+    await after(5000);
+    expect(site.told.slice(7)).toEqual(['Other:', 'Mine:']);
     expect(hook.result.current.cloudSaveStates).toEqual({});
     hook.unmount();
   });
@@ -420,6 +441,47 @@ describe('the cloud workflow behind a sheet', () => {
     expect(started()).toHaveLength(3);
     expect(site.read).toEqual(['S0', 'S1', 'S2']);
     expect(site.name()).toBe('Mine, edited');
+    // The edit is a save of its own: the sheet does not hide it in the audit log.
+    expect(site.told.filter(save => !save.endsWith(':sheet'))).toEqual(['Mine, edited:']);
+    hook.unmount();
+  });
+
+  it.each([
+    ['while the last row is out', 4000, 9000], ['after the last row, before the tab\'s content is put back', 0, 100],
+  ])('puts down to whoever edited the workflow only what they changed: %s', async (_when, reading, time) => {
+    for (const assistant of [false, true]) {
+      const site = websiteRow(open, reading);
+      const { hook, press } = await editor();
+      press();
+      await after(time);
+      expect(site.saves.at(-1)).toBe('S2');
+      act(() => {
+        // As a proposal of the assistant is taken over (setApart).
+        if (assistant) {
+          workflowDocuments.setApart('wf');
+          saveMarks.note('wf', 'assistant');
+        }
+        hook.result.current.updateWorkflow(0, { nodes: [step('reads', 'input_file', { file: 'uploads/t/open__reads.fq', format: 'fastq' })] });
+      });
+      await after(20_000);
+
+      expect(site.entries.filter(([told]) => !told.includes('sheet'))).toEqual([[assistant ? 'assistant' : '', {
+        added: [], removed: [], changed: [{ id: 'reads', type: 'input_file', params: ['format'] }], linksAdded: 0, linksRemoved: 0, moved: 0,
+      }]]);
+      expect(site.told.at(-2)).toBe('Mine:sheet');
+      expect(hook.result.current.cloudSaveStates).toEqual({});
+      hook.unmount();
+    }
+  });
+
+  it('saves what the person edited before the sheet apart from its rows', async () => {
+    const site = websiteRow(open, 0);
+    const { hook, press } = await editor();
+    act(() => hook.result.current.updateWorkflow(0, { name: 'Mine, edited' }));
+    press();
+    await after(5000);
+    expect(site.told.slice(0, 2)).toEqual(['Mine, edited:', 'S0:sheet']);
+    expect(site.told.at(-1)).toBe('Mine, edited:sheet');
     hook.unmount();
   });
 

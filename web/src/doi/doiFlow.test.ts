@@ -167,6 +167,25 @@ describe('runDoiFlow', () => {
     expect(h.notices.at(-1)?.kind).toBe('success');
   });
 
+  it('says before each change it makes of the analysis that it is the AI\'s, and never of a failure', async () => {
+    /** Every change of the tab, and whether it was announced as the AI's. */
+    const changes = async (answer: Response) => {
+      const h = makeHarness(async () => answer);
+      const seen: string[] = [];
+      let announced = false;
+      const note = (what: string) => { seen.push(`${what}${announced ? ' by the AI' : ''}`); announced = false; };
+      const { renameActive, setWorkflow } = h.deps;
+      h.deps.noteAssistant = () => { announced = true; };
+      h.deps.renameActive = name => { note('name'); renameActive(name); };
+      h.deps.setWorkflow = updater => { note('graph'); setWorkflow(updater); };
+      await runDoiFlow('10.1/x', h.deps);
+      return seen;
+    };
+    // The title, the summary, two steps and a link.
+    expect(await changes(jsonResponse(200, ANALYSIS_OK))).toEqual(['name by the AI', ...Array(4).fill('graph by the AI')]);
+    expect(await changes(jsonResponse(404, { error: 'No Crossref record' }))).toEqual(['name', 'graph']);
+  });
+
   it('asks once to frame the tab, just before its last node is added', async () => {
     const h = makeHarness(async () => jsonResponse(200, ANALYSIS_OK));
     const nodesWhenAsked: number[] = [];

@@ -120,7 +120,7 @@ class WorkflowMaskingTests(unittest.IsolatedAsyncioTestCase):
         definition = _definition(api_key="typed-by-host")
         await server.update_workflow("w", name="New", definition=definition)
         self.client.get.assert_not_awaited()
-        self.client.put.assert_awaited_once_with("/api/workflows/w", json={"name": "New", "definition": definition, "byAssistant": True})
+        self.client.put.assert_awaited_once_with("/api/workflows/w", json={"name": "New", "definition": definition, "audit": {"app": True}})
 
     async def test_a_copy_does_not_hold_the_text_of_a_mask_as_a_secret(self):
         self.serve(_definition())

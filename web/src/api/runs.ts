@@ -25,7 +25,7 @@ export interface RunOptions {
   forceCloud?: boolean;
   /** Cloud run inputs (e.g. uploaded-file key map from the pre-flight). */
   inputs?: RunInputs;
-  /** The run is a row of a sample sheet, saved into the open tab's own cloud workflow; not sent to the website. */
+  /** The run is a row of a sample sheet. In the cloud it is saved into the open tab's own workflow. The audit log is told. */
   sheetRow?: boolean;
 }
 
@@ -69,6 +69,7 @@ export async function submitLocalRun(wf: Workflow, options?: RunOptions): Promis
       parameters: options?.parameters || {},
       ...(options?.dry_run !== undefined ? { dry_run: options.dry_run } : {}),
       ...(options?.resume_checkpoint !== undefined ? { resume_checkpoint: options.resume_checkpoint } : {}),
+      ...(options?.sheetRow ? { audit: { sheet: true } } : {}),
     },
   });
   return await response.json() as RunRecord;
@@ -121,7 +122,7 @@ export async function submitCloudRun(wf: Workflow, options: RunOptions | undefin
   // The website answers "not found" for a row someone deleted: the person is
   // told that, not the bare refusal.
   const request = (revision?: string) => requestCloudRun(
-    target.id, options?.compute, options?.inputs, options?.parameters, revision).catch((err: unknown) => {
+    target.id, options?.compute, options?.inputs, options?.parameters, revision, options?.sheetRow).catch((err: unknown) => {
     if (err instanceof CloudRunSubmissionError && err.status === 404 && !err.outcomeUnknown) {
       throw new CloudRunSubmissionError(i18n.t(host.deletedMessageKey ?? 'cloudSave.runDeletedMessage'), false, err.workflowId, 404);
     }

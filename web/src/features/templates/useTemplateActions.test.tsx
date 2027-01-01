@@ -8,7 +8,7 @@ import { getRecentWorkflows } from '../../state/recentWorkflows';
 import type { TemplateInfo, Workflow } from '../../types';
 import { LOCAL_BROWSER_STORAGE_SCOPE } from '../../utils/browserStorageScope';
 import { buildShareUrl } from '../../utils/workflowShare';
-import { assistantWork } from '../auditLog/assistantWork';
+import { saveMarks } from '../auditLog/saveMarks';
 import { foreignContent } from '../runs/foreignContent';
 import { workflowDocuments } from '../workflow/documents';
 import { getDialogSnapshot, resolveDialog } from '../../state/dialogs';
@@ -135,11 +135,16 @@ describe('the assistant\'s workflow', () => {
     const contentReplaced = vi.spyOn(workflowDocuments, 'contentReplaced');
     const props = host();
     const { result } = renderHook(() => useTemplateActions(props));
+    // What the person did before is saved without the mark, and without the proposal.
+    const apart = vi.fn(() => { expect([saveMarks.of('tab').assistant, vi.mocked(props.setWorkflow).mock.calls]).toEqual([undefined, []]); });
+    const stop = workflowDocuments.onSetApart(apart);
 
-    expect(assistantWork.of('tab')).toBeUndefined();
+    expect(saveMarks.of('tab').assistant).toBeUndefined();
     await act(async () => { await result.current.applyWorkflow(templateWorkflow()); });
     // The next save of this workflow tells the audit log whose work it takes along.
-    expect(assistantWork.of('tab')).toBeDefined();
+    expect(saveMarks.of('tab').assistant).toBeDefined();
+    expect(apart).toHaveBeenCalledExactlyOnceWith('tab');
+    stop();
 
     expect(contentReplaced).toHaveBeenCalledExactlyOnceWith('tab');
     expect(vi.mocked(props.setWorkflow).mock.calls[0][1](open('tab'))).toMatchObject({ id: 'tab', name: 'QC' });
@@ -269,6 +274,9 @@ describe('for somebody who may only view the session', () => {
       expect.objectContaining({ name: 'QC', parameters: [{ name: 'p', type: 'string' }] }), { distinctName: true },
     );
     expect(mark).toHaveBeenCalledExactlyOnceWith('new-tab');
+    // Its first save says whose work it is.
+    expect(saveMarks.of('new-tab').assistant).toBeDefined();
+    saveMarks.saved('new-tab', saveMarks.of('new-tab'));
     expect(props.canvasRef.current!.frameWorkflow).toHaveBeenCalledExactlyOnceWith('new-tab');
     expect(props.setWorkflow).not.toHaveBeenCalled();
     expect(replaceWorkflow).not.toHaveBeenCalled();

@@ -5,8 +5,9 @@ import { getDefaultStore, useAtomValue } from 'jotai';
 import { submitCloudRun, submitLocalRun, type RunOptions } from '../../api/runs';
 import { CloudRunSubmissionError, cloudWriteContext } from '../../api/website';
 import { forgetNodeResultAtoms } from '../../features/runFeedback/runResults';
-import { assistantWork } from '../../features/auditLog/assistantWork';
 import { noteOthersTurn, takeOthersTurns } from '../../features/auditLog/othersTurns';
+import { auditFlags, saveMarks } from '../../features/auditLog/saveMarks';
+import { noteEntries, untilLogged } from '../../features/auditLog/untilLogged';
 import { foreignContent, noteForeignContent } from '../../features/runs/foreignContent';
 import type { ClosedTab } from '../../features/workflow/closedTabs';
 import { storedContentId } from '../../features/workflow/cloudSaveQueue';
@@ -133,7 +134,7 @@ export function useWorkflow() {
       if (ok) {
         for (const wf of localWriter.written?.workflows ?? []) {
           workflowDocuments.markSaved(wf.id, workflowSaveKey(wf));
-          assistantWork.saved(wf.id, assistantWork.of(wf.id));
+          saveMarks.saved(wf.id, saveMarks.of(wf.id));
         }
       }
       workflowDocuments.setLocalSaveStatus(ok ? 'saved' : 'error', ok ? Date.now() : undefined);
@@ -153,10 +154,10 @@ export function useWorkflow() {
       const taken = new Set(replaced.filter(([, now]) => workflowDocuments.takenByOthers.lostBy(now).lost).map(([, now]) => now.id));
       import('../../features/versions/keepReplaced').then(unit => unit.keepReplaced(replaced, savedAt, taken))
         .catch((error: unknown) => logError('versions.keepReplaced', error));
-      const byAssistant = new Set(replaced.map(([, now]) => now.id).filter(id => assistantWork.of(id)));
+      const ofAssistant = new Set(replaced.map(([, now]) => now.id).filter(id => saveMarks.of(id).assistant));
       const turns = takeOthersTurns();
-      import('../../features/auditLog/logReplaced').then(unit => unit.logReplaced(replaced, byAssistant, turns))
-        .catch((error: unknown) => logError('auditLog.logReplaced', error));
+      noteEntries(import('../../features/auditLog/logReplaced').then(unit => unit.logReplaced(replaced, ofAssistant, turns))
+        .catch((error: unknown) => logError('auditLog.logReplaced', error)));
     });
     return localWriter;
   });
@@ -172,9 +173,11 @@ export function useWorkflow() {
   useEffect(() => {
     const stopListening = writer.listen();
     const unregister = workflowDocuments.onFlush(writer.flush);
+    const unregisterApart = workflowDocuments.onSetApart(id => (live.current.editorMode ? live.current.queue.setApart(id) : writer.setApart()));
     return () => {
       stopListening();
       unregister();
+      unregisterApart();
       writer.flush();
     };
   }, [writer]);
@@ -318,8 +321,9 @@ export function useWorkflow() {
       const next = normalizeWorkflow({ ...w, ...change(w) });
       // Heard once more when React runs this again: the same change of the same tab.
       workflowDocuments.noteRoomChange(id, w, next);
-      // The website knows by itself who saves.
+      // The website knows who saves, and not that it holds this.
       if (!live.current.editorMode) noteOthersTurn(id, w, next);
+      else if (workflowDocuments.isRoomFed(id) && workflowSaveKey(w) !== workflowSaveKey(next)) saveMarks.note(id, 'others');
       return next;
     }));
   }, []);
@@ -339,13 +343,14 @@ export function useWorkflow() {
       if (workflowDocuments.savedKey(wf.id) === held && !workflowDocuments.isConflicted(wf.id)) {
         workflowDocuments.markSaved(wf.id, key, workflowDocuments.updatedAt(wf.id));
       }
+      queue.noteConversion(wf.id, wf, next);
       queueContentOpened(wf.id);
     }
     setWorkflows(prev => {
       const next = prev.map(wf => normalizeWorkflow(wf));
       return next.some((wf, index) => wf !== prev[index]) ? next : prev;
     });
-  }, [boot]);
+  }, [boot, queue]);
 
   const appendTab = useCallback((added: OpenWorkflow, show = true) => {
     workflowDocuments.announceLeave();
@@ -417,6 +422,7 @@ export function useWorkflow() {
       places.set(id, entry.index);
     }
     if (places.size === 0) return;
+    writer.broughtBackTabs(places.keys());
     const showId = keepId ?? [...places.keys()].pop();
     workflowDocuments.announceLeave();
     let shown = -1;
@@ -431,7 +437,7 @@ export function useWorkflow() {
       return next;
     });
     select(prev => (shown >= 0 ? shown : prev));
-  }, [tabFor, cloud, activeId, select]);
+  }, [tabFor, cloud, activeId, select, writer]);
 
   // Close several tabs in one update. Indices shift after every removal, so
   // tabs are identified by id, and the active workflow stays active unless it
@@ -526,6 +532,7 @@ export function useWorkflow() {
       ...mine, id: createWorkflowId(), name: i18n.t('cloudSave.copyName', { name: mine.name || i18n.t('common.untitled') }),
     });
     foreignContent.copy(id, copyId);
+    if (saveMarks.of(id).assistant) saveMarks.note(copyId, 'assistant');
     showOtherWindowsVersion(id, theirs);
   }, [addWorkflow, takeOtherWindowsVersion, showOtherWindowsVersion]);
 
@@ -553,7 +560,12 @@ export function useWorkflow() {
   const submitRun = useCallback(async (wf: Workflow, options?: RunOptions) => {
     // The cloud editor's Run and the desktop's Run on Cloud go to the cloud
     // runner; dry-run previews are refused there, not sent to the local host.
-    if (!editorMode && !options?.forceCloud) return submitLocalRun(wf, options);
+    if (!editorMode && !options?.forceCloud) {
+      // The audit log lists the change a run goes with before the run.
+      workflowDocuments.flush();
+      await untilLogged();
+      return submitLocalRun(wf, options);
+    }
     // A run refused because the row is gone makes the tab a draft that says
     // so and offers to save it as a copy.
     const noteGone = (err: unknown) => {
@@ -574,10 +586,10 @@ export function useWorkflow() {
       },
       // A desktop workflow has no cloud row of its own, so the desktop
       // remembers which row it created for it, and writes it for every run.
-      persist: editorMode ? persistForRun : async target => {
+      persist: editorMode ? target => persistForRun(target, options?.sheetRow) : async target => {
         const { persistRunOnCloudTarget, RUN_TARGETS_KEY } = await import('../../features/runs/cloudRunTarget');
         const targets = browserStorageKey(RUN_TARGETS_KEY, resolveBrowserStorageScope(cloudConfig));
-        return { id: await persistRunOnCloudTarget(target, cloudWriteContext(cloudConfig?.user?.id, cloudConfig?.team?.id), targets) };
+        return { id: await persistRunOnCloudTarget(target, cloudWriteContext(cloudConfig?.user?.id, cloudConfig?.team?.id), targets, auditFlags({}, { sheet: options?.sheetRow })) };
       },
       currentRevision: editorMode ? revisionForRun : undefined,
       // On the desktop the tab is not the row: the next run finds the row

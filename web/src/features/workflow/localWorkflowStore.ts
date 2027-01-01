@@ -39,8 +39,8 @@ interface StoredRecord {
   savedAt?: string;
 }
 
-/** A workflow as the record held it, and what a write put in its place. */
-export type Replaced = [stored: Workflow, now: OpenWorkflow];
+/** A workflow as the record held it (null when it is new there), and what a write put in its place. */
+export type Replaced = [stored: Workflow | null, now: OpenWorkflow];
 
 function isStoredWorkflow(value: unknown): value is Workflow & { id: string } {
   const wf = value as Workflow | null;
@@ -114,6 +114,9 @@ export class LocalWorkflowWriter {
   private writes = 0;
   private readonly held = new Map<string, Held>();
   private behind: ReadonlySet<string> = new Set();
+  // Tabs brought back from the recently closed ones: new in the record, and no new workflows.
+  private readonly broughtBack = new Set<string>();
+  private apart = false;
   // False once the tabs stopped being local ones (cancel), until the next schedule.
   private local = true;
 
@@ -123,6 +126,7 @@ export class LocalWorkflowWriter {
    * window has stored a newer version of, whenever that changes. `onReplaced`
    * hears what a write put something else in the place of: each workflow as
    * the record held it and as it holds it now, and when it was last written.
+   * Of a workflow that was made here since it hears too.
    */
   constructor(
     private readonly onWritten: (ok: boolean) => void,
@@ -131,8 +135,9 @@ export class LocalWorkflowWriter {
     private readonly onReplaced?: (replaced: Replaced[], savedAt?: string) => void,
   ) {
     this.stored = loaded;
-    for (const wf of loaded?.workflows ?? []) {
-      this.held.set(wf.id, { revision: loaded?.revisions?.[wf.id] ?? '', key: workflowSaveKey(wf) });
+    // The blank tab of an editor without a record (no revisions then) is not stored yet: its first content begins a workflow.
+    for (const wf of loaded?.revisions ? loaded.workflows : []) {
+      this.held.set(wf.id, { revision: loaded!.revisions![wf.id] ?? '', key: workflowSaveKey(wf) });
     }
   }
 
@@ -171,7 +176,19 @@ export class LocalWorkflowWriter {
     if (!force && current && current.workflows === workflows && current.activeIndex === activeIndex) return;
     this.pending = { workflows, activeIndex };
     if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.flush(), LOCAL_SAVE_DELAY_MS);
+    this.timer = setTimeout(() => this.flush(), this.apart ? 0 : LOCAL_SAVE_DELAY_MS);
+    this.apart = false;
+  }
+
+  /** What was edited is written as it is, and the next change at once: the assistant's proposal is a write of its own. */
+  setApart = (): void => {
+    this.flush();
+    this.apart = true;
+  };
+
+  /** These tabs were closed before and are open again. */
+  broughtBackTabs(ids: Iterable<string>): void {
+    for (const id of ids) this.broughtBack.add(id);
   }
 
   private nextRevision(): string {
@@ -209,7 +226,7 @@ export class LocalWorkflowWriter {
         // Not in the record (new here, or closed in another window), or as
         // this window last left it.
         const revision = before && before.key === key ? before.revision : this.nextRevision();
-        if (stored && revision !== storedRevision) replaced.push([stored, wf]);
+        if (stored ? revision !== storedRevision : !before && !this.broughtBack.has(wf.id)) replaced.push([stored ?? null, wf]);
         mine.push(wf);
         revisions[wf.id] = revision;
         held.set(wf.id, { revision, key });

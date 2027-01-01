@@ -40,7 +40,7 @@ const step = (id: string, type: string, title?: string): StepRef => ({ id, type,
 const changes = (more: Partial<WorkflowChanges>): WorkflowChanges => ({ added: [], removed: [], changed: [], linksAdded: 0, linksRemoved: 0, moved: 0, ...more });
 let count = 0;
 const entry = (more: Partial<WorkflowAuditEntry> = {}): WorkflowAuditEntry => ({
-  id: `e${count += 1}`, at: at(10), action: 'update', person: 'Mika', mine: true, app: null, assistant: false, changes: null, runId: null, ...more,
+  id: `e${count += 1}`, at: at(10), action: 'update', person: 'Mika', mine: true, app: null, assistant: false, changes: null, runId: null, notes: [], ...more,
 });
 
 const read = vi.fn<ReadAudit>();
@@ -98,6 +98,53 @@ describe('an entry', () => {
     ]);
   });
 
+  it('says what else there is to know of it, below its lines and never behind "more"', async () => {
+    const edits = changes({ added: [step('qc', 'fastqc')], linksAdded: 1, linksRemoved: 1, moved: 1, renamed: true });
+    await open([
+      entry({ at: at(14), notes: ['others', 'converted'], changes: edits }),
+      entry({ at: at(13), changes: changes({ changed: [
+        { ...step('in', 'input_file'), params: [], renamed: true }, { ...step('align', 'bwa_mem'), params: [], renamed: true },
+      ] }) }),
+    ]);
+    expect(rows().map(lines)).toEqual([
+      ['Added FastQC', 'Connected 1 link', 'Removed 1 link', 'and 2 more changes',
+        'BioNodulo also brought this older workflow up to date.', 'In a shared session: may hold changes of others too.'],
+      // The log does not hold a title that is the name of a file: it may have got one.
+      ['Changed the title of input_file', 'Took away the title of BWA-MEM'],
+    ]);
+  });
+
+  it('is one line for a sample sheet, in which no row stands as an edit', async () => {
+    const sheet = [3, 2, 1].flatMap(row => [
+      entry({ at: at(14, row, 31), action: 'run_submit', runId: `run-${row}`, notes: ['sheet'] }),
+      entry({ at: at(14, row, 31), notes: ['sheet'], changes: changes({ renamed: true }) }),
+    ]);
+    const view = await open(sheet);
+    expect(rows().map(lines)).toEqual([['Ran a sample sheet (3 rows)']]);
+    await press('Export CSV');
+    expect(place.saved.mock.calls[0][0].split('\r\n')[1]).toBe(`"${at(14, 3)}","Mika","","","Ran a sample sheet (3 rows)","run-3 run-2 run-1"`);
+    view.unmount();
+    await open(sheet, at(14, 1));
+    expect(rows().map(lines)).toEqual([['Ran a sample sheet. Its first rows are among the older entries.']]);
+  });
+
+  it('says of a sample sheet of which no run started what was prepared, and of an AI\'s also what it changed', async () => {
+    const notes = ['sheet' as const];
+    const edited = changes({ added: [step('qc', 'fastqc')] });
+    const ai = { assistant: true, app: 'AI app', notes };
+    const list = [
+      entry({ at: at(14, 9), ...ai, action: 'run_submit', runId: 'run-1' }), entry({ at: at(14, 8), ...ai, changes: edited }),
+      entry({ at: at(14, 2), notes, changes: changes({ renamed: true }) }), entry({ at: at(14, 1), notes, changes: null }),
+    ];
+    const view = await open(list);
+    expect(rows().map(lines)).toEqual([
+      ['Ran a sample sheet (1 row)', 'Added FastQC'], ['Prepared a sample sheet; no run started', 'Renamed the workflow']]);
+    view.unmount();
+    await setLanguage('es');
+    await open(list.slice(3));
+    expect(rows().map(lines)).toEqual([['Preparó una hoja de muestras; no se inició ninguna ejecución']]);
+  });
+
   it('cuts a long list of names and opens the rest', async () => {
     await open([entry({ changes: changes({ added: ['A', 'B', 'C', 'D', 'E', 'F'].map(name => step(name, 'fastqc', name)) }) })]);
     expect(lines(rows()[0])).toEqual(['Added A, B, C, and 3 more']);
@@ -137,13 +184,14 @@ describe('who did it', () => {
       entry({ at: at(14), app: 'ChatGPT', assistant: true }), entry({ at: at(13), app: 'Claude Code', assistant: true, person: null }),
       entry({ at: at(12), assistant: true }), entry({ at: at(11), app: 'AI app', assistant: true, person: null, mine: false }),
       entry({ at: at(10), app: 'ChatGPT' }), entry({ at: at(9) }), entry({ at: at(8), person: null }), entry({ at: at(7), person: null, mine: false }),
+      entry({ at: at(6), notes: ['others'] }), entry({ at: at(5), person: null, mine: false, action: 'run_submit', trigger: true }),
     ]);
     expect(who()).toEqual([
       'AI: ChatGPTfor Mika', 'AI: Claude Codefor you', 'AI assistantfor Mika', 'AI: AI app',
-      'Mikain ChatGPT', 'Mika', 'You', 'Somebody else',
+      'Mikain ChatGPT', 'Mika', 'You', 'Somebody else', 'Mika and others', 'A trigger',
     ]);
-    expect(rows().map(row => row.dataset.assistant)).toEqual(['true', 'true', 'true', 'true', undefined, undefined, undefined, undefined]);
-    expect(rows().map(row => row.querySelector('.audit-ai svg') !== null)).toEqual([true, true, true, true, false, false, false, false]);
+    expect(rows().map(row => row.dataset.assistant)).toEqual(['true', 'true', 'true', 'true', ...Array(6).fill(undefined)]);
+    expect(rows().map(row => row.querySelector('.audit-ai svg') !== null)).toEqual([true, true, true, true, ...Array(6).fill(false)]);
   });
 
   it('is said in Spanish too', async () => {
@@ -157,7 +205,7 @@ describe('who did it', () => {
     const start = getActivePaletteId();
     await open([
       entry({ at: at(14), assistant: true, app: 'ChatGPT', changes: changes({ added: [step('qc', 'fastqc'), step('gone', 'trimmomatic')] }) }),
-      entry({ at: at(9), app: 'Claude', changes: changes({ added: [step('qc', 'fastqc')] }) }),
+      entry({ at: at(9), app: 'Claude', notes: ['others'], changes: changes({ added: [step('qc', 'fastqc')] }) }),
     ]);
     const surface = document.querySelector<HTMLElement>('.audit-sheet')!;
     surface.style.background = 'var(--surface)';

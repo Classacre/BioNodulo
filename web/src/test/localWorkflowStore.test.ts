@@ -111,24 +111,26 @@ describe('LocalWorkflowWriter', () => {
     expect(storedNames()).toEqual(['accepted']);
   });
 
-  it('hands over what a write replaces, with the time it was stored, and nothing else', () => {
-    const told: Array<{ replaced: string[][]; savedAt?: string }> = [];
+  it('hands over what a write replaces, with the time it was stored, and what is new, and nothing else', () => {
+    const told: Array<{ replaced: Array<Array<string | undefined>>; savedAt?: string }> = [];
     const open = () => new LocalWorkflowWriter(vi.fn(), readStoredLocalWorkflows(), undefined, (replaced, savedAt) => {
-      told.push({ replaced: replaced.map(([before, now]) => [now.id, before.name, now.name]), savedAt });
+      told.push({ replaced: replaced.map(([before, now]) => [now.id, before?.name, now.name]), savedAt });
     });
     vi.setSystemTime(new Date('2026-12-26T09:00:00Z'));
     const first = open();
-    // The first time a workflow is stored nothing is replaced.
+    // The first time a workflow is stored nothing is replaced. Nor for a tab that was closed and is open again, which is not new.
+    first.broughtBackTabs(['b']);
     first.schedule([workflow('a', 'one'), workflow('b', 'one')], 0);
     first.flush();
-    expect(told).toEqual([]);
+    expect(told).toEqual([{ replaced: [['a', undefined, 'one']], savedAt: undefined }]);
+    told.length = 0;
 
     vi.setSystemTime(new Date('2026-12-26T10:00:00Z'));
-    // Another window, which loaded the record; a tab that did not change is not told of, nor one more tab.
+    // Another window, which loaded the record; a tab that did not change is not told of.
     const second = open();
     second.schedule([workflow('a', 'two'), workflow('b', 'one'), workflow('c', 'one')], 0);
     second.flush();
-    expect(told).toEqual([{ replaced: [['a', 'one', 'two']], savedAt: '2026-12-26T09:00:00.000Z' }]);
+    expect(told).toEqual([{ replaced: [['a', 'one', 'two'], ['c', undefined, 'one']], savedAt: '2026-12-26T09:00:00.000Z' }]);
 
     // The first window's older copy replaces nothing: the other window's version stays.
     first.schedule([workflow('a', 'mine'), workflow('b', 'mine')], 0);

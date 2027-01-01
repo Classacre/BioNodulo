@@ -12,7 +12,7 @@
     "changes": null
   },
   {
-    "name": "the order of the steps and of the links does not count",
+    "name": "the order of the steps does not count, nor the order of links into different inputs",
     "before": {"name":"Reads","description":null,"nodes":[{"id":"reads","type":"file_input","position":[0,0],"params":{"path":"a.fastq.gz"}},{"id":"qc","type":"fastqc","position":[0,0],"params":{"threads":2}}],"edges":[{"id":"reads-qc","from":{"node":"reads","output":"file"},"to":{"node":"qc","input":"reads"}},{"id":"second","from":{"node":"reads","output":"file"},"to":{"node":"qc","input":"again"}}]},
     "after": {"name":"Reads","description":null,"nodes":[{"id":"qc","type":"fastqc","position":[0,0],"params":{"threads":2}},{"id":"reads","type":"file_input","position":[0,0],"params":{"path":"a.fastq.gz"}}],"edges":[{"id":"second","from":{"node":"reads","output":"file"},"to":{"node":"qc","input":"again"}},{"id":"reads-qc","from":{"node":"reads","output":"file"},"to":{"node":"qc","input":"reads"}}]},
     "changes": null
@@ -78,6 +78,24 @@
     "changes": null
   },
   {
+    "name": "a title of an input file that is a file name is left out, whether the step is added, removed or changed: a file name can name a person",
+    "before": {"name":"Reads","description":null,"nodes":[{"id":"old","type":"input_file","position":[0,0],"params":{"file":"uploads/Jansen_1962-04-11_BRCA1.vcf"},"ui":{"title":"Jansen_1962-04-11_BRCA1.vcf"}},{"id":"kept","type":"input_file","position":[0,0],"params":{"file":"uploads/Jansen_1962-04-11_BRCA1.vcf"},"ui":{"title":"Jansen_1962-04-11_BRCA1.vcf"}}],"edges":[]},
+    "after": {"name":"Reads","description":null,"nodes":[{"id":"kept","type":"input_file","position":[0,0],"params":{"file":"uploads/second.vcf"},"ui":{"title":"Jansen_1962-04-11_BRCA1.vcf"}},{"id":"new","type":"input_file","position":[0,0],"params":{"file":"uploads/reads.fastq.gz"},"ui":{"title":"Reads of Jansen.fastq.gz"}}],"edges":[]},
+    "changes": {"added":[{"id":"new","type":"input_file"}],"removed":[{"id":"old","type":"input_file"}],"changed":[{"id":"kept","type":"input_file","params":["file"]}],"linksAdded":0,"linksRemoved":0,"moved":0}
+  },
+  {
+    "name": "an input file gets a file name as its title: renamed, and not to what; another title is named",
+    "before": {"name":"Reads","description":null,"nodes":[{"id":"a","type":"input_file","position":[0,0],"params":{"file":"a.vcf"},"ui":{"title":"Reads"}},{"id":"b","type":"input_file","position":[0,0],"params":{"file":"a.vcf"},"ui":{"title":"a.vcf"}},{"id":"c","type":"input_file","position":[0,0],"params":{"file":"a.vcf"},"ui":{"title":"a.vcf"}}],"edges":[]},
+    "after": {"name":"Reads","description":null,"nodes":[{"id":"a","type":"input_file","position":[0,0],"params":{"file":"a.vcf"},"ui":{"title":"a.vcf"}},{"id":"b","type":"input_file","position":[0,0],"params":{"file":"a.vcf"},"ui":{"title":"b.vcf"}},{"id":"c","type":"input_file","position":[0,0],"params":{"file":"a.vcf"},"ui":{"title":"Reads"}}],"edges":[]},
+    "changes": {"added":[],"removed":[],"changed":[{"id":"a","type":"input_file","params":[],"renamed":true},{"id":"b","type":"input_file","params":[],"renamed":true},{"id":"c","type":"input_file","title":"Reads","params":[],"renamed":true}],"linksAdded":0,"linksRemoved":0,"moved":0}
+  },
+  {
+    "name": "a file name is an ending of 1 to 10 letters, digits or _ behind a dot, and only of an input file; it is looked for before the title is cut",
+    "before": {"name":"Reads","description":null,"nodes":[],"edges":[]},
+    "after": {"name":"Reads","description":null,"nodes":[{"id":"a","type":"input_file","position":[0,0],"params":{"file":"a.vcf"},"ui":{"title":"Reads, second try"}},{"id":"b","type":"input_file","position":[0,0],"params":{"file":"a.vcf"},"ui":{"title":"Reads v2. Second try"}},{"id":"c","type":"input_file","position":[0,0],"params":{"file":"a.vcf"},"ui":{"title":"reads.fromhospital"}},{"id":"d","type":"input_file","position":[0,0],"params":{"file":"a.vcf"},"ui":{"title":"reads.hospital_1"}},{"id":"e","type":"input_file","position":[0,0],"params":{"file":"a.vcf"},"ui":{"title":"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt.vcf"}},{"id":"f","type":"fastqc","position":[0,0],"params":{},"ui":{"title":"Report.html"}}],"edges":[]},
+    "changes": {"added":[{"id":"a","type":"input_file","title":"Reads, second try"},{"id":"b","type":"input_file","title":"Reads v2. Second try"},{"id":"c","type":"input_file","title":"reads.fromhospital"},{"id":"d","type":"input_file"},{"id":"e","type":"input_file"},{"id":"f","type":"fastqc","title":"Report.html"}],"removed":[],"changed":[],"linksAdded":0,"linksRemoved":0,"moved":0}
+  },
+  {
     "name": "muted and bypassed, in ui or in meta",
     "before": {"name":"Reads","description":null,"nodes":[{"id":"a","type":"x","position":[0,0]},{"id":"b","type":"x","position":[0,0]},{"id":"c","type":"x","position":[0,0],"ui":{"muted":true}},{"id":"d","type":"x","position":[0,0],"meta":{"muted":true}},{"id":"e","type":"x","position":[0,0]}],"edges":[]},
     "after": {"name":"Reads","description":null,"nodes":[{"id":"a","type":"x","position":[0,0],"ui":{"muted":true}},{"id":"b","type":"x","position":[0,0],"ui":{"bypassed":true}},{"id":"c","type":"x","position":[0,0],"ui":{"muted":false,"bypassed":true}},{"id":"d","type":"x","position":[0,0],"ui":{"muted":true},"meta":{}},{"id":"e","type":"x","position":[0,0],"ui":{"muted":false,"bypassed":false}}],"edges":[]},
@@ -124,6 +142,60 @@
     "before": {"name":"Reads","description":null,"nodes":[{"id":"reads","type":"file_input","position":[0,0],"params":{"path":"a.fastq.gz"}},{"id":"qc","type":"fastqc","position":[0,0],"params":{"threads":2}}],"edges":[{"id":"1","source":"reads","target":"qc"}]},
     "after": {"name":"Reads","description":null,"nodes":[{"id":"reads","type":"file_input","position":[0,0],"params":{"path":"a.fastq.gz"}},{"id":"qc","type":"fastqc","position":[0,0],"params":{"threads":2}}],"edges":[{"id":"2","target":"qc","source":"reads"},{"id":"3","source":"qc","target":"reads"}]},
     "changes": {"added":[],"removed":[],"changed":[],"linksAdded":1,"linksRemoved":0,"moved":0}
+  },
+  {
+    "name": "another order of the links into one input is something else in the document: a run takes the values in it",
+    "before": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"}},{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"}}]},
+    "after": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"}},{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"}}]},
+    "changes": {"added":[],"removed":[],"changed":[],"linksAdded":0,"linksRemoved":0,"moved":0,"other":true}
+  },
+  {
+    "name": "the place a link has (order) counts before its place in the list",
+    "before": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"},"order":0},{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"},"order":1}]},
+    "after": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"},"order":1},{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"},"order":0}]},
+    "changes": {"added":[],"removed":[],"changed":[],"linksAdded":0,"linksRemoved":0,"moved":0,"other":true}
+  },
+  {
+    "name": "links listed in another order that keep their places are in the same order",
+    "before": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"},"order":0},{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"},"order":1}]},
+    "after": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"},"order":1},{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"},"order":0}]},
+    "changes": null
+  },
+  {
+    "name": "links with the same place stand as they are listed",
+    "before": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"},"order":0},{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"},"order":0}]},
+    "after": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"},"order":0},{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"},"order":0}]},
+    "changes": {"added":[],"removed":[],"changed":[],"linksAdded":0,"linksRemoved":0,"moved":0,"other":true}
+  },
+  {
+    "name": "a link without a place comes behind the links into its input that are listed before it: giving each its place changes nothing",
+    "before": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"}},{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"}},{"id":"a-first","from":{"node":"a","output":"out"},"to":{"node":"report","input":"first"},"order":3},{"id":"b-first","from":{"node":"b","output":"out"},"to":{"node":"report","input":"first"}},{"id":"a-last","from":{"node":"a","output":"out"},"to":{"node":"report","input":"last"}},{"id":"b-last","from":{"node":"b","output":"out"},"to":{"node":"report","input":"last"},"order":3}]},
+    "after": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"},"order":0},{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"},"order":1},{"id":"a-first","from":{"node":"a","output":"out"},"to":{"node":"report","input":"first"},"order":0},{"id":"b-first","from":{"node":"b","output":"out"},"to":{"node":"report","input":"first"},"order":1},{"id":"a-last","from":{"node":"a","output":"out"},"to":{"node":"report","input":"last"},"order":0},{"id":"b-last","from":{"node":"b","output":"out"},"to":{"node":"report","input":"last"},"order":1}]},
+    "changes": null
+  },
+  {
+    "name": "a new link and a removed one do not change the order of the links that stay",
+    "before": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"},"order":0},{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"},"order":1},{"id":"c-reports","from":{"node":"c","output":"out"},"to":{"node":"report","input":"reports"},"order":2}]},
+    "after": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"d-reports","from":{"node":"d","output":"out"},"to":{"node":"report","input":"reports"},"order":0},{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"},"order":1},{"id":"c-reports","from":{"node":"c","output":"out"},"to":{"node":"report","input":"reports"},"order":2}]},
+    "changes": {"added":[],"removed":[],"changed":[],"linksAdded":1,"linksRemoved":1,"moved":0}
+  },
+  {
+    "name": "another order of the links that stay counts beside a new link",
+    "before": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"}},{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"}}]},
+    "after": {"name":"Reads","description":null,"nodes":[],"edges":[{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"}},{"id":"c-reports","from":{"node":"c","output":"out"},"to":{"node":"report","input":"reports"}},{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"}}]},
+    "changes": {"added":[],"removed":[],"changed":[],"linksAdded":1,"linksRemoved":0,"moved":0,"other":true}
+  },
+  {
+    "name": "the order of links in another form does not count: they name no input",
+    "before": {"name":"Reads","description":null,"nodes":[],"edges":[{"source":"a","target":"b"},{"source":"c","target":"b"}]},
+    "after": {"name":"Reads","description":null,"nodes":[],"edges":[{"source":"c","target":"b"},{"source":"a","target":"b"}]},
+    "changes": null
+  },
+  {
+    "name": "another order of the links into an input inside a subgraph is a change of the outer step",
+    "before": {"name":"Reads","description":null,"nodes":[{"id":"sub","type":"subgraph","position":[0,0],"params":{"workflow":{"nodes":[],"edges":[{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"}},{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"}}]}}}],"edges":[]},
+    "after": {"name":"Reads","description":null,"nodes":[{"id":"sub","type":"subgraph","position":[0,0],"params":{"workflow":{"nodes":[],"edges":[{"id":"b-reports","from":{"node":"b","output":"out"},"to":{"node":"report","input":"reports"}},{"id":"a-reports","from":{"node":"a","output":"out"},"to":{"node":"report","input":"reports"}}]}}}],"edges":[]},
+    "changes": {"added":[],"removed":[],"changed":[{"id":"sub","type":"subgraph","params":["workflow"]}],"linksAdded":0,"linksRemoved":0,"moved":0}
   },
   {
     "name": "a frame in the nodes is a step like the others: its title, its size",

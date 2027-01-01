@@ -11,7 +11,7 @@ import { stableJson } from '../../utils/stableJson';
 export interface StepRef {
   id: string;
   type: string;
-  /** The person's own title of the step. */
+  /** The person's own title of the step; not one that is the name of a file. */
   title?: string;
 }
 
@@ -73,8 +73,16 @@ function stepsById(document: Fields): Map<string, Fields> {
 
 const titleOf = (node: Fields) => textOf(fieldsOf(node.ui).title).trim();
 
+/**
+ * The editor titles an Input File step with the name of its file, which can
+ * name a patient, and the title stays when the file is replaced: such a title
+ * is no one's own.
+ */
+const isFileName = (node: Fields, title: string) => node.type === 'input_file' && /\.\w{1,10}$/.test(title);
+
 function stepRef([id, node]: [string, Fields]): StepRef {
-  const title = cut(titleOf(node), TITLE_LENGTH);
+  const whole = titleOf(node);
+  const title = isFileName(node, whole) ? '' : cut(whole, TITLE_LENGTH);
   return { id: cut(id, ID_LENGTH), type: cut(textOf(node.type), ID_LENGTH), ...(title && { title }) };
 }
 
@@ -103,15 +111,29 @@ function settingsChanged(before: Fields, after: Fields): string[] {
   )).sort();
 }
 
-/** The links by their ends. One in another form, which a program can write, by all it says but its id. */
+/**
+ * The links by their ends, those into one input in the order in which a run
+ * takes their values. A link in another form, which a program can write, by
+ * all it says but its id; it names no input to have an order in.
+ */
 function linkKeys(document: Fields): Set<string> {
-  return new Set(listOf(document.edges).map(({ id: _id, ...link }) => {
+  const last = new Map<string, number>();
+  const links = listOf(document.edges).map(({ id: _id, ...link }) => {
     const [from, to] = [fieldsOf(link.from), fieldsOf(link.to)];
-    return stableJson(from.node && to.node ? [from.node, from.output, to.node, to.input] : link);
-  }));
+    if (!from.node || !to.node) {
+      const key = stableJson(link);
+      return { key, input: key, place: 0 };
+    }
+    const input = stableJson([to.node, to.input]);
+    // As inLinkOrder does: one without a place of its own comes behind those listed before it.
+    const before = last.get(input) ?? -1;
+    const place = typeof link.order === 'number' ? link.order : before + 1;
+    last.set(input, Math.max(before, place));
+    return { key: stableJson([from.node, from.output, to.node, to.input]), input, place };
+  });
+  links.sort((a, b) => (a.input === b.input ? a.place - b.place : a.input < b.input ? -1 : 1));
+  return new Set(links.map(({ key }) => key));
 }
-
-const missingIn = (others: ReadonlySet<string>, keys: ReadonlySet<string>) => [...keys].filter(key => !others.has(key)).length;
 
 /** Whether an entry says nothing at all. */
 export function isEmpty({ added, removed, changed, linksAdded, linksRemoved, moved, ...marks }: WorkflowChanges): boolean {
@@ -165,12 +187,14 @@ function compare(before: Fields, after: Fields): WorkflowChanges | null {
 
   const linksWere = linkKeys(before);
   const links = linkKeys(after);
+  const stayed = [...links].filter(link => linksWere.has(link));
+  other ||= !same(stayed, [...linksWere].filter(link => links.has(link)));
   const changes: WorkflowChanges = {
     added: [...steps].filter(step => !isIn(stepsWere)(step)).map(stepRef),
     removed: [...stepsWere].filter(step => !isIn(steps)(step)).map(stepRef),
     changed,
-    linksAdded: missingIn(linksWere, links),
-    linksRemoved: missingIn(links, linksWere),
+    linksAdded: links.size - stayed.length,
+    linksRemoved: linksWere.size - stayed.length,
     moved,
     ...(textOf(nameWas) !== textOf(name) && { renamed: true }),
     ...(textOf(describedWas) !== textOf(description) && { described: true }),

@@ -26,6 +26,7 @@ import type {
   WorkflowWrite,
 } from '@bionodulo/contract';
 import type { Workflow } from '../types';
+import type { AuditFlags } from '../features/auditLog/saveMarks';
 import { cloudAccount, pauseAccountRenewal, renewAccountToken } from '../auth/authStorage';
 import { ROOM_PROTOCOL } from '../collab/config';
 import i18n from '../i18n';
@@ -58,7 +59,7 @@ export class FormerAccountRunError extends Error {}
 export class RenewalUnreachableError extends TypeError {}
 
 /** Bound run admission only. Aborting a response never proves no run exists. */
-async function submitRunRequest(workflowId: string, body: RunSubmit): Promise<RunSubmitted> {
+async function submitRunRequest(workflowId: string, body: RunSubmit & Audited): Promise<RunSubmitted> {
   const controller = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const request = (async () => {
@@ -208,10 +209,10 @@ export function cloudWriteContext(userId: string | null | undefined, teamId: str
   return userId && teamId ? { expectedUserId: userId, expectedTeamId: teamId } : null;
 }
 
-/** The editor's own assistant made what is saved: the audit log says so. An older website passes it over. */
-interface AssistantMark { byAssistant?: true }
+/** What the audit log is told of a request. An older website passes it over. */
+interface Audited { audit?: AuditFlags }
 
-type CreateCloudWorkflowOptions = Partial<CloudWriteContext> & AssistantMark & {
+type CreateCloudWorkflowOptions = Partial<CloudWriteContext> & Audited & {
   clientRequestId?: string;
   workflow?: Workflow;
 };
@@ -222,12 +223,12 @@ export async function createCloudWorkflow(name: string, options?: CreateCloudWor
 
 /** The created row itself, revision included. A replayed `clientRequestId` returns the row as it is now. */
 export function createCloudWorkflowRow(name: string, options?: CreateCloudWorkflowOptions): Promise<WorkflowRow> {
-  const body: WorkflowCreate & AssistantMark = options ? {
+  const body: WorkflowCreate & Audited = options ? {
     name,
     clientRequestId: options.clientRequestId,
     expectedUserId: options.expectedUserId,
     expectedTeamId: options.expectedTeamId,
-    ...(options.byAssistant ? { byAssistant: true } : {}),
+    audit: options.audit,
     ...(options.workflow ? {
       ...(options.workflow.description?.trim() ? { description: options.workflow.description } : {}),
       definition: workflowDefinition(options.workflow),
@@ -260,10 +261,10 @@ export function workflowDefinition(wf: Workflow): WorkflowDocument {
  * since that revision.
  */
 export function saveCloudWorkflow(
-  wf: Workflow, context?: CloudWriteContext & Pick<WorkflowWrite, 'expectedUpdatedAt' | 'takenByOthers'> & AssistantMark,
+  wf: Workflow, context?: CloudWriteContext & Pick<WorkflowWrite, 'expectedUpdatedAt' | 'takenByOthers'> & Audited,
 ): Promise<WorkflowSaved> {
   const { id, name, description } = wf;
-  const body: WorkflowWrite & AssistantMark = {
+  const body: WorkflowWrite & Audited = {
     name: name || 'Untitled',
     description: description || null,
     definition: workflowDefinition(wf),
@@ -277,7 +278,7 @@ export function saveCloudWorkflow(
  * `compute` carries either a named preset (resourceProfile) or an arbitrary
  * custom CPU/RAM spec; the server validates it against the team's plan. With
  * `expectedWorkflowUpdatedAt` the website refuses (409) to run a workflow that
- * is not at that revision.
+ * is not at that revision. `sheet`: the run is a row of a sample sheet.
  */
 export function submitCloudRun(
   workflowId: string,
@@ -285,6 +286,7 @@ export function submitCloudRun(
   inputs?: RunInputs,
   parameters?: Record<string, unknown>,
   expectedWorkflowUpdatedAt?: string,
+  sheet?: boolean,
 ): Promise<RunSubmitted> {
   return submitRunRequest(workflowId, {
     workflowId,
@@ -292,6 +294,7 @@ export function submitCloudRun(
     ...(compute ?? {}),
     ...(inputs ? { inputs } : {}),
     ...(parameters ? { parameters } : {}),
+    ...(sheet ? { audit: { sheet: true } } : {}),
   });
 }
 
@@ -470,10 +473,16 @@ export function presignCloudUpload(filename: string, contentType: string, size: 
 // content that is saved and exported as it is, so its revision travels beside
 // it instead of in it.
 const rowRevisions = new WeakMap<Workflow, string>();
+const rowsRead = new WeakMap<Workflow, WorkflowRow['definition']>();
 
 /** The revision of the cloud row this workflow was read from, for the next save of it to name. */
 export function cloudWorkflowRevision(wf: Workflow): string | undefined {
   return rowRevisions.get(wf);
+}
+
+/** What the cloud row this workflow was read from holds, as it is stored. */
+export function cloudWorkflowStored(wf: Workflow): WorkflowRow['definition'] | undefined {
+  return rowsRead.get(wf);
 }
 
 /** A row as the website answers it; a row rebuilt from a save key has no revision. */
@@ -500,6 +509,9 @@ export function rowToWorkflow(row: Omit<WorkflowRow, 'updatedAt'> & { updatedAt?
     parameters: (def.parameters as Workflow['parameters']) ?? [],
     comments: (def.comments as Workflow['comments']) ?? [],
   });
-  if (row.updatedAt) rowRevisions.set(workflow, row.updatedAt);
+  if (row.updatedAt) {
+    rowRevisions.set(workflow, row.updatedAt);
+    rowsRead.set(workflow, row.definition);
+  }
   return workflow;
 }

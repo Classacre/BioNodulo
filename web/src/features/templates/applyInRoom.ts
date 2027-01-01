@@ -14,7 +14,7 @@ import '../../i18n/locales/en-surfaces/aiWorkflow';
 import { collabRoom } from '../../state/collabSession';
 import { choiceDialog } from '../../state/dialogs';
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../../types';
-import { assistantWork } from '../auditLog/assistantWork';
+import { saveMarks } from '../auditLog/saveMarks';
 import { noteForeignContent } from '../runs/foreignContent';
 import { workflowDocuments } from '../workflow/documents';
 import { normalizeWorkflow, type OpenWorkflow } from '../workflow/openWorkflow';
@@ -110,7 +110,8 @@ export async function applyInRoom(roomTab: RoomTab, draft: Workflow, madeFrom?: 
   const { next } = work;
   // The assistant made it: a queue mode does not run it before the person presses Run.
   noteForeignContent(madeOn, next);
-  assistantWork.note(madeOn.id);
+  workflowDocuments.setApart(madeOn.id);
+  saveMarks.note(madeOn.id, 'assistant');
   workflowDocuments.commitChange(madeOn.id, { nodes: next.nodes, edges: next.edges, parameters: next.parameters });
   roomTab.update(now => ({ ...now, ...rebaseEdit(next, madeOn, now) }));
   // Entry by entry, as any edit: what differs from the tab as drawn is

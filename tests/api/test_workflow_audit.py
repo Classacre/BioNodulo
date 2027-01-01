@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
+import sys
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
+from bionodulo.ai.tools import ALLOW_CODE_TOOLS_SETTING
 from bionodulo.collab import audit
 
 TUNNEL = "https://quiet-river.trycloudflare.com"
@@ -69,7 +73,7 @@ def test_an_entry_says_who_did_what_in_the_shape_of_the_website(client: TestClie
     answer = _list(client, workflow_id)
     assert answer["next"] is None
     entries = answer["entries"]
-    assert set(entries[0]) == {"id", "at", "action", "person", "mine", "app", "assistant", "changes", "runId"}
+    assert set(entries[0]) == {"id", "at", "action", "person", "mine", "app", "assistant", "changes", "runId", "notes"}
     assert [(e["action"], e["person"], e["mine"], e["assistant"], e["app"]) for e in entries] == [
         ("version_save", None, True, False, None),
         # Somebody else in the session, whoever this computer belongs to.
@@ -127,6 +131,20 @@ def test_a_workflow_that_is_removed_is_forgotten(client: TestClient) -> None:
     assert len(_list(client, "kept")["entries"]) == 1
 
 
+def test_a_workflow_that_is_opened_again_is_not_created_again(client: TestClient, workflow_id: str) -> None:
+    _add(client, workflow_id, "create", changes=CHANGES)
+    _add(client, workflow_id, changes=CHANGES)
+    # The editor takes it for a new one: opened from an earlier run, or from a file, after its tab was closed.
+    _add(client, workflow_id, "create", changes=CHANGES)
+    _add(client, "another", "create", changes=CHANGES)
+    assert [entry["action"] for entry in _list(client, workflow_id)["entries"]] == ["update", "create"]
+    assert [entry["action"] for entry in _list(client, "another")["entries"]] == ["create"]
+    # Once it is removed for good it can begin anew.
+    assert client.delete(URL, params={"workflow_id": workflow_id}).status_code == 204
+    _add(client, workflow_id, "create", changes=CHANGES)
+    assert [entry["action"] for entry in _list(client, workflow_id)["entries"]] == ["create"]
+
+
 def test_a_run_that_starts_is_in_the_log(client: TestClient, workflow_id: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def submit(**_run: Any) -> None:
         return None
@@ -151,6 +169,79 @@ def test_a_run_that_starts_is_in_the_log(client: TestClient, workflow_id: str, m
     assert client.post("/api/runs", json={"workflow": workflow}).status_code == 200
     monkeypatch.setattr(logger, "write", broken)
     assert client.post("/api/runs", json={"workflow": workflow}).status_code == 200
+
+
+@pytest.fixture
+def started(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    """The app with a real queue that takes runs and works none of them."""
+    async def no_worker() -> None:
+        return None
+
+    monkeypatch.setattr(client.app.state.run_queue, "_ensure_worker", no_worker)  # type: ignore[attr-defined]
+    return client
+
+
+def test_a_run_that_is_repeated_is_in_the_log(started: TestClient, workflow_id: str) -> None:
+    first = started.post("/api/runs", json={"workflow": {"id": workflow_id, "nodes": [], "edges": []}}).json()["run_id"]
+    again = started.post(f"/api/runs/{first}/retry").json()["run_id"]
+    by_program = started.post(f"/api/runs/{first}/retry", headers={"User-Agent": "BioNodulo-MCP"}).json()["run_id"]
+    assert [(e["action"], e["runId"], e["mine"], e["assistant"], e["app"]) for e in _list(started, workflow_id)["entries"]] == [
+        ("run_submit", by_program, True, True, "AI app"), ("run_submit", again, True, False, None), ("run_submit", first, True, False, None)]
+
+
+def test_a_run_the_assistant_starts_is_marked_as_its(
+    started: TestClient, workflow_id: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queue = started.app.state.run_queue  # type: ignore[attr-defined]
+
+    def queued() -> list[str]:
+        return [run["run_id"] for run in queue.queue_state()["pending"]]
+
+    calls = [lambda: ("run_workflow", {}), lambda: ("retry_run", {"run_id": queued()[0]})]
+
+    async def model(**_request: Any) -> SimpleNamespace:
+        name, arguments = calls.pop(0)() if calls else ("", {})
+        call = SimpleNamespace(id=name, type="function", function=SimpleNamespace(name=name, arguments=json.dumps(arguments)))
+        message = SimpleNamespace(content="" if name else "Both are in the queue.", tool_calls=[call] if name else [])
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=model))
+    settings = {"bionodulo.llm.provider": "custom", ALLOW_CODE_TOOLS_SETTING: True}
+    assert started.post("/api/settings", json={"settings": settings}).status_code == 200
+    workflow = {"id": workflow_id, "name": "Mine", "nodes": [], "edges": []}
+    answer = started.post("/api/ai/chat/stream", json={"message": "Run it, and once more", "workflow": workflow})
+    runs = queued()
+    assert len(runs) == 2, answer.text
+    assert [(e["action"], e["runId"], e["app"]) for e in _list(started, workflow_id, assistant=True)["entries"]] == [
+        ("run_submit", runs[1], None), ("run_submit", runs[0], None)]
+
+
+def test_a_run_a_trigger_starts_names_nobody(started: TestClient, workflow_id: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from bionodulo.nodes.builtin.workflow_enhancement import WorkflowTriggerNode
+
+    due = {"trigger_file": "", "workflow": {"id": workflow_id, "nodes": [], "edges": []}, "next_due_at": "2027-01-01T00:00:00Z"}
+    monkeypatch.setattr(WorkflowTriggerNode, "due_schedule_triggers", lambda *_args, **_kw: [due])
+    monkeypatch.setattr(WorkflowTriggerNode, "is_confirmed", lambda *_args: True)
+    answer = started.post("/api/workflow_triggers/evaluate", json={"submit_runs": True}).json()
+    assert answer["submitted_run_count"] == 1, answer
+    (entry,) = _list(started, workflow_id)["entries"]
+    assert (entry["runId"], entry["person"], entry["mine"], entry["assistant"], entry["trigger"]) == (
+        answer["submitted_runs"][0]["run_id"], None, False, False, True)
+
+
+def test_what_else_there_is_to_know_comes_back_as_notes(client: TestClient, workflow_id: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def submit(**_run: Any) -> None:
+        return None
+
+    monkeypatch.setattr(client.app.state.run_queue, "submit", submit)  # type: ignore[attr-defined]
+    _add(client, workflow_id, "create", changes=CHANGES)
+    _add(client, workflow_id, changes=CHANGES, notes=["others", "converted"])
+    # A mark a newer editor may send is passed over: the run starts.
+    run = {"workflow": {"id": workflow_id, "nodes": [], "edges": []}, "audit": {"sheet": True, "later": True}}
+    assert client.post("/api/runs", json=run).status_code == 200
+    assert [(e["action"], e["notes"]) for e in _list(client, workflow_id)["entries"]] == [
+        ("run_submit", ["sheet"]), ("update", ["others", "converted"]), ("create", [])]
+    assert client.post(URL, json={"workflow_id": workflow_id, "action": "update", "notes": ["hunter2"]}).status_code == 422
 
 
 def test_a_guest_reads_what_belongs_to_the_session_and_nothing_from_before(client: TestClient, workflow_id: str) -> None:
