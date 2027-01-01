@@ -17,10 +17,8 @@ def _installed_tools_folder(context: Any) -> str:
 
     Bioconda installs MSFragger, IonQuant and diaTracer there and FragPipe does not look there by itself.
     """
-    if getattr(context, "env_prefix", None):
-        manifest = getattr(getattr(context, "workflow_env", None), "manifest_path", None)
-        if manifest is None:
-            return ""
+    manifest = getattr(getattr(context, "workflow_env", None), "manifest_path", None)
+    if getattr(context, "env_prefix", None) and manifest is not None:
         prefix = Path(manifest).parent / ".pixi" / "envs" / "default"
     else:
         program = shutil.which("fragpipe")

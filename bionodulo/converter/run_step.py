@@ -159,7 +159,7 @@ async def _run(
     places: Places,
     unset: list[Mapping[str, Any]],
 ) -> int:
-    from bionodulo.execution.engine.env_prefix import resolve_workflow_env
+    from bionodulo.execution.engine.env_prefix import WorkflowEnv
     from bionodulo.execution.engine.node_policy import continues_on_fail, evaluating_input_types_once
     from bionodulo.execution.engine.node_runner import process_node
     from bionodulo.execution.engine.plan import PlanError
@@ -172,7 +172,7 @@ async def _run(
         semantics = executor.check_semantics(workflow, {})
         if not semantics.ok:
             raise StepError("; ".join(violation.explanation() for violation in semantics.violations))
-        plan, _notes = await plan_run(executor, workflow, {}, lambda: resolve_workflow_env(executor, workflow))
+        plan, _notes = await plan_run(executor, workflow, {}, lambda: WorkflowEnv(isolation="none", on_path=True))
     except (PlanError, ValueError) as exc:
         raise StepError(str(exc)) from exc
     if node_id not in plan.nodes:

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from bionodulo.execution.engine.env_prefix import env_prefix_for_node, resolve_workflow_env
+from bionodulo.execution.engine import env_prefix
+from bionodulo.execution.engine.env_prefix import WorkflowEnv, env_prefix_for_node, resolve_workflow_env
 from bionodulo.execution.executor import WorkflowExecutor
 from tests.support.builtin_registry import builtin_node_class
 from tests.support.executor_doubles import StubRegistry, execution_settings
@@ -47,6 +49,24 @@ def test_env_prefix_skips_unready_env(tmp_path: Path) -> None:
     (env_dir / "pixi.toml").write_text("[workspace]\n", encoding="utf-8")
     assert resolve_workflow_env(executor, workflow).ready is False
     assert env_prefix_for_node(executor.registry, node, resolve_workflow_env(executor, workflow)) == []
+
+
+def test_the_step_of_an_exported_pipeline_starts_its_programs_from_the_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pipeline made its environment. Without a prefix Coverage Plot, POD5 Subset and Python Code take the app's Python."""
+    monkeypatch.setattr(env_prefix, "os", SimpleNamespace(name="posix"))
+    on_path = WorkflowEnv(isolation="none", on_path=True)
+    steps = {
+        "reads_bigwig": type("ReadsBigWig", (), {"REQUIRED_CONDA_PACKAGES": ["pybigwig"]}),
+        "needs_nothing": type("NeedsNothing", (), {"REQUIRED_CONDA_PACKAGES": []}),
+    }
+
+    def prefix(node_type: str, workflow_env: WorkflowEnv) -> list[str]:
+        return env_prefix_for_node(steps, {"id": "n", "type": node_type}, workflow_env)
+
+    assert prefix("reads_bigwig", on_path) == ["env"]
+    # It runs in the app's own environment, so the app's Python is the right one.
+    assert prefix("needs_nothing", on_path) == []
+    assert prefix("reads_bigwig", WorkflowEnv(isolation="none")) == []
 
 
 def test_named_env_prefix_uses_the_ready_workflow_manifest_and_locked_manta_env(

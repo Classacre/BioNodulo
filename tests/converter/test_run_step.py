@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.converter import run_step
 from bionodulo.converter.portable import portable_pipeline
 
 pytest.register_assert_rewrite("tests.converter.pipeline_runs")
@@ -437,6 +439,21 @@ def test_a_step_that_fails_ends_with_an_error_and_leaves_no_record(tmp_path: Pat
     (steps.kept / "breaks").mkdir()
     done = steps.run_one(pipeline.steps[1], 1)
     assert done.returncode == 1 and "did not finish" in done.stderr
+
+
+def test_a_step_is_told_that_the_pipeline_made_its_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pipeline = portable_pipeline(_workflow([_node("told", "xp_told", value=1)]), registry_with(tmp_path / "own steps"))
+    (tmp_path / "workflow.json").write_text(json.dumps(pipeline.workflow), encoding="utf-8")
+    given = []
+
+    async def plan_run(_executor: Any, _workflow: Any, _options: Any, environment: Any) -> Any:
+        given.append(environment())
+        raise ValueError("seen")
+
+    monkeypatch.setattr("bionodulo.execution.engine.resume_check.plan_run", plan_run)
+    with pytest.raises(run_step.StepError, match="seen"):
+        asyncio.run(run_step.run_step(tmp_path / "workflow.json", "told", tmp_path / "results"))
+    assert [environment.on_path for environment in given] == [True]
 
 
 def test_a_tool_that_fails_is_an_error(tmp_path: Path) -> None:
