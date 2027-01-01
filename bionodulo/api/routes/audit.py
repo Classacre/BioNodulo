@@ -6,14 +6,15 @@ website's for cloud workflows, so the editor shows both the same way. While a
 session is open these routes ask for the host's own sign-in, as those of the
 versions do; a guest reaches the log of the shared workflow through
 ``/api/collab``, and only what belongs to the session. They reach the file in
-the server's thread pool.
+the server's thread pool. The hosted editor refuses these routes and loads
+nothing of the collaboration, so the log is imported where it is used.
 """
 
 from __future__ import annotations
 
 import logging
 import sqlite3
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Query, Request, status
 
@@ -21,7 +22,9 @@ from bionodulo.api.app_state import AppState
 from bionodulo.api.collab_dependencies import session_of
 from bionodulo.api.deps import RequireExecute, State, setting_bool
 from bionodulo.api.schemas import AuditRequest
-from bionodulo.collab.audit import OTHERS, TRIGGER, AuditEntry
+
+if TYPE_CHECKING:
+    from bionodulo.collab.audit import AuditEntry
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +38,8 @@ def _session(request: Request, workflow_id: str) -> dict[str, str]:
 
 
 def _listed(state: AppState, entry: AuditEntry) -> dict[str, Any]:
+    from bionodulo.collab.audit import OTHERS, TRIGGER
+
     mine = entry.user_id == "" or (
         entry.user_id not in (OTHERS, TRIGGER) and bool(state.permission_checker.can_share(entry.workflow_id, entry.user_id)))
     return {
@@ -70,6 +75,8 @@ def list_workflow_audit(
 @router.post("", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def add_to_workflow_audit(request: Request, state: State, body: AuditRequest) -> None:
     """Add what the editor saw somebody do to a workflow."""
+    from bionodulo.collab.audit import OTHERS, AuditEntry
+
     # One that is opened again, from an earlier run or a file, is new to the editor's record and not to its log.
     if body.action == "create" and state.audit_logger.read(body.workflow_id, limit=1):
         return
@@ -108,6 +115,8 @@ def log_run(
     starts runs on this computer through the MCP package, which names itself
     in every request. ``trigger``: no person is named, whoever evaluated it.
     """
+    from bionodulo.collab.audit import TRIGGER, AuditEntry
+
     if workflow_id is None:
         workflow_id = (state.require_run_queue().get_run(run_id) or {}).get("workflow_id")
     if not workflow_id:

@@ -413,35 +413,28 @@
    }
   },
   "the run hands on what is planned": {
-   "at_most": 27,
+   "at_most": 20,
    "nodes": {
     "bismark_genome_preparation": "needs real file content",
-    "bwa_mem2_idx": "needs real file content",
     "cellranger_count": "needs real file content",
     "cnvkit_batch": "needs real file content",
     "colabfold_batch": "needs real file content",
     "dorado_basecaller": "needs real file content",
     "dorado_demux": "needs real file content",
     "dorado_duplex": "needs real file content",
-    "fastqc": "needs real file content",
     "fragpipe": "needs real file content",
-    "iqtree": "needs real file content",
     "kraken2_build": "needs real file content",
-    "mafft": "needs real file content",
     "minigraph_cactus": "needs real file content",
     "msdial_processing": "needs real file content",
     "mzmine_batch_processing": "needs real file content",
-    "pggb_build": "needs real file content",
     "qualimap": "needs real file content",
     "qualimap_bamqc": "needs real file content",
     "rnaeval_energy": "needs real file content",
     "rnaplfold_accessibility": "needs real file content",
-    "rseqc_tin": "needs real file content",
     "spaceranger": "needs real file content",
     "spaceranger_count": "needs real file content",
     "squidpy": "needs real file content",
-    "squidpy_qc": "needs real file content",
-    "stringtie": "needs real file content"
+    "squidpy_qc": "needs real file content"
    }
   },
   "no folder is made before the tool runs": {
