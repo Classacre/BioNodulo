@@ -175,6 +175,36 @@ test('a run in the cloud goes from the question to its results in the workspace'
   expect(editor.requests.filter(request => new URL(request.url()).hostname === 'files.invalid')).toEqual([]);
 });
 
+test('the message of a run in the cloud says how far its machine is and where the run is found later', async ({ editorHost, page }, testInfo) => {
+  editorHost.api({
+    '/workspace/cloud-upload': { transfer_id: 'up', total: 2 },
+    '/workspace/cloud-transfer/up': { status: 'done', loaded: 2, total: 2 },
+  });
+  await start(editorHost, page, ACCOUNT, {
+    'POST /api/files/presign': { success: true, data: { key: 'uploads/t1/9f__reads.fastq.gz', url: 'https://files.invalid/put', method: 'PUT' } },
+    'POST /api/files/complete': { success: true, data: { key: 'uploads/t1/9f__reads.fastq.gz' } },
+    'POST /api/workflows': { success: true, data: { id: 'row-1', createdAt: '2026-12-20T10:00:00.000Z', updatedAt: '2026-12-20T10:00:00.000Z' } },
+    'POST /api/runs': { success: true, data: { runId: RUN, status: 'queued' } },
+    [`GET /api/runs/${RUN}`]: {
+      id: RUN, workflowId: 'row-1', status: 'queued', logs: '', logsLength: 0, mine: true, workflowContext: null, createdAt: new Date().toISOString(),
+      errorMessage: null, completedAt: null, durationMs: null, creditsUsed: null, outputLocation: null,
+      startup: { steps: [{ code: 'sent', at: new Date().toISOString() }, { code: 'trying', at: new Date().toISOString(), provider: 'oci', region: 'us-ashburn-1' }] },
+    },
+    [`GET /api/runs/${RUN}/events`]: { success: true, data: { events: [] } },
+  });
+  await runOnCloud(page);
+  await page.getByRole('button', { name: 'Upload and run' }).click();
+  const message = page.locator('.island-peek-line');
+  await expect(message).toContainText('Trying Oracle Cloud, us-ashburn-1.');
+  await expect(message).toContainText('If you restart the app, you find this run in the cloud editor');
+  for (const width of [1280, 700]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.screenshot({ path: testInfo.outputPath(`desktop-message-${width}.png`) });
+  }
+  await toggleHistory(page);
+  await expect(page.locator('.runs-drawer .run-startup-step')).toContainText('Trying Oracle Cloud, us-ashburn-1.');
+});
+
 test('a person who only gave a name asks the website nothing, and is asked to sign in for Run on cloud', async ({ editorHost, page }) => {
   const editor = await start(editorHost, page, GUEST);
   await rail(page, /^Account/).click();

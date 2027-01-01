@@ -51,17 +51,17 @@ beforeEach(async () => {
 });
 
 describe('cloud account in the Compute panel', () => {
-  it('uses the team plan from the billing API instead of Free caps', () => {
+  it('uses the team plan from the billing API instead of Free caps', async () => {
     renderCompute(storeWith({ plan: 'team', remaining: 900, total: 1000 }));
     expect(screen.queryByText(/Free plan is capped/)).not.toBeInTheDocument();
-    expect(Number(screen.getByRole('slider', { name: /vCPU/ }).getAttribute('max'))).toBeGreaterThan(4);
+    expect(Number((await screen.findByRole('slider', { name: /vCPU/ })).getAttribute('max'))).toBeGreaterThan(4);
   });
 
-  it('keeps to the Free caps while the plan is not known, without calling it free', () => {
+  it('keeps to the Free caps while the plan is not known, without calling it free', async () => {
     renderCompute(storeWith(null));
     expect(screen.getByText(/Your plan is not known yet/)).toBeInTheDocument();
     expect(screen.queryByText(/Free plan is capped/)).not.toBeInTheDocument();
-    expect(Number(screen.getByRole('slider', { name: /vCPU/ }).getAttribute('max'))).toBe(4);
+    expect(Number((await screen.findByRole('slider', { name: /vCPU/ })).getAttribute('max'))).toBe(4);
   });
 });
 

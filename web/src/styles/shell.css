@@ -854,6 +854,12 @@ body.is-dragging-panel {
   overflow-wrap: anywhere;
 }
 .island-peek-dismiss { position: absolute; top: 6px; right: 8px; }
+/* The step a starting cloud run is at, with its clock. The desktop's message has
+   its own sentence below it, and keeps the lines that one had. */
+.run-startup-step { display: flex; gap: 8px; align-items: baseline; }
+.run-startup-step > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.run-startup-step > .node-run-badge-time { flex: none; }
+.island-peek-open .island-peek-line.is-message:has(.run-startup-step) { -webkit-line-clamp: 5; }
 
 /* The card rises on its own; it is not centred by a transform like the
    island around it, so its entrance must not shift it sideways. */

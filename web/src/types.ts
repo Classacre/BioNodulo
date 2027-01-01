@@ -239,6 +239,29 @@ export interface NodeStatus {
 /** A node output as the run keeps it: scalars as they came, anything else as capped JSON text. */
 export type NodeOutputValue = string | number | boolean | null;
 
+/** One step of a cloud run's start, as the website records it. */
+export interface RunStartupStep {
+  code: 'sent' | 'looking' | 'trying' | 'waiting' | 'machine' | 'image' | 'image_ready' | 'guard' | 'worker' | 'lost' | 'started';
+  /** ISO time. */
+  at: string;
+  provider?: 'oci' | 'aws';
+  region?: string;
+  /** A new machine after the run had started. */
+  again?: true;
+  /** machine: another one had reported before, and the run has not started yet. */
+  another?: true;
+  /** machine: how long it had been up; image_ready: how long loading took; started: how long the machine took to start, when known. */
+  seconds?: number;
+}
+
+export interface RunStartup {
+  steps: RunStartupStep[];
+  /** Of an ended run: the seconds it waited after its start, for a new machine or until Continue. */
+  waited?: number;
+  /** By how many milliseconds this computer's clock is ahead of the website's, which the steps' times go by. */
+  clockAhead?: number;
+}
+
 export interface RunRecord {
   run_id: string;
   workflow_id?: string;
@@ -284,6 +307,8 @@ export interface RunRecord {
   cloud_preview_graph?: { nodes: Pick<WorkflowNode, 'id' | 'type'>[]; edges: WorkflowEdge[] };
   /** What the website recorded when the run was submitted; null marks a legacy snapshot whose plan can only be observed in logs. */
   cloud_workflow_context?: RunSubmissionContext | null;
+  /** How far the machine of a cloud run is, or was; absent from a website older than the steps. */
+  startup?: RunStartup;
   credits_used?: number;
   duration_ms?: number;
 }

@@ -117,7 +117,7 @@ test('reload restores an active cloud run without resubmitting or borrowing the 
 });
 
 test('the assistant says that ChatGPT worked on the workflow, and shows what it did', async ({ editorHost, page }, testInfo) => {
-  const done = { id: 'a1', at: '2026-10-14T09:20:00Z', action: 'update', person: 'Audit', mine: true, app: 'ChatGPT', assistant: true, runId: null,
+  const done = { id: 'a1', at: '2026-10-14T09:20:00Z', action: 'update', person: 'Audit', mine: true, app: 'ChatGPT', assistant: true, notes: [], runId: null,
     changes: { added: [{ id: 'run-second', type: 'input_file' }], removed: [], changed: [], linksAdded: 0, linksRemoved: 0, moved: 0 } };
   editorHost.api({ ...signedIn, '/runs': { success: true, data: [] }, '/workflows/wf-focused/audit': { success: true, data: { entries: [done], next: null } } });
   await editorHost.open();
@@ -191,6 +191,102 @@ test('a run whose worker reports its steps is followed by its event log, never b
   await expect(page.locator('.island-peek-title')).toContainText('failed: no such file');
   await expect(page.locator('button.run-split-main')).toHaveText('Run');
   expect(asked).toEqual(['?logs=none', '?after_seq=1&limit=500']);
+});
+
+test('the start of a run is told step by step, also after a reload, in Spanish and in a narrow window', async ({ editorHost, page }, testInfo) => {
+  test.setTimeout(120_000); // Two full loads and five pictures.
+  editorHost.beforeLoad(target => target.clock.install());
+  const began = Date.now();
+  const at = (seconds: number) => new Date(began + seconds * 1000).toISOString();
+  const ashburn = { provider: 'oci', region: 'us-ashburn-1' };
+  const search = (from: number) => [{ code: 'sent', at: at(from) }, { code: 'looking', at: at(from + 3) }, { code: 'trying', at: at(from + 15), ...ashburn }];
+  const machine = (from: number) => [...search(from), { code: 'machine', at: at(from + 110), ...ashburn }, { code: 'image', at: at(from + 112) },
+    { code: 'image_ready', at: at(from + 153), seconds: 41 }, { code: 'guard', at: at(from + 154) }];
+  const started = (from: number) => [...machine(from), { code: 'worker', at: at(from + 160) }, { code: 'started', at: at(from + 235), seconds: 125 }];
+  // A batch of three, and a run of another workflow.
+  const starts: Record<string, Array<Record<string, unknown>>> = {
+    'batch-1': machine(-160), 'batch-2': [...search(-150), { code: 'waiting', at: at(-100) }], 'batch-3': search(-140),
+    other: machine(-150),
+  };
+  let batch = 'queued';
+  const summary = (id: string) => {
+    const status = id === 'other' ? 'queued' : batch;
+    const ended = status === 'completed';
+    return {
+      id, workflowId: id === 'other' ? running.id : focused.id, workflowName: id === 'other' ? 'Variant calling of the whole cohort' : `Focused workflow (${id.slice(-1)}/3)`,
+      status, mine: true, createdAt: starts[id][0].at, startedAt: null,
+      completedAt: ended ? at(425) : null, durationMs: ended ? 420_000 : null, creditsUsed: ended ? 3 : null,
+    };
+  };
+  const run = (id: string) => () => ({
+    ...summary(id), errorMessage: null, startup: { steps: starts[id], ...(batch === 'completed' && id === 'batch-3' ? { waited: 95 } : {}) },
+    workflowContext: { schemaVersion: 1, workflowName: summary(id).workflowName, executionNodeIds: ['run-second'] },
+    // What editors without the steps read.
+    logs: '[start-up] Your machine is ready at Oracle Cloud, us-ashburn-1.', logsLength: 63,
+  });
+  editorHost.api({
+    ...signedIn,
+    '/runs': () => ({ success: true, data: ['batch-3', 'batch-2', 'batch-1', ...(batch === 'completed' ? ['other'] : [])].map(summary) }),
+    ...Object.fromEntries(Object.keys(starts).map(id => [`/runs/${id}`, run(id)])),
+    ...Object.fromEntries(['batch-1', 'batch-2', 'batch-3'].map(id => [`/runs/${id}/outputs`, { success: true, data: { outputs: [] } }])),
+  });
+  const drawer = page.locator('.runs-drawer');
+  const logs = page.locator('.bottom-console');
+  const picture = async (name: string) => {
+    for (const width of [1280, 700]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.clock.runFor(1_000);
+      // Nothing of a step is cut on its card, whatever the width.
+      for (const step of await drawer.locator('.run-startup-step').all())
+        expect(await step.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`${name}-${width}.png`) });
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  };
+
+  await editorHost.open();
+  await expect(page.locator('button.run-split-main')).toHaveText('Stop', { timeout: 20_000 });
+  await page.clock.fastForward(1_600);
+  await expect(page.locator('.island-peek-line .run-startup-step')).toBeVisible();
+  await toggleHistory(page);
+  const card = (name: string) => drawer.locator('.queue-run-card').filter({ hasText: name });
+  await expect(card('(1/3)').locator('.run-startup-step')).toContainText(/Checking that your run is sealed off from the machine and its network\.\d:\d\d/);
+  await expect(card('(2/3)').locator('.run-startup-step')).toContainText('No machine is free right now. Trying again.');
+  await page.locator('nav.left-rail').getByRole('button', { name: /^Console/ }).click();
+  await logs.getByRole('button', { name: 'Expand All', exact: true }).click();
+  await expect(logs).toContainText('The worker is loaded (41 s).');
+  await expect(logs).not.toContainText('[start-up]');
+  await expect(logs).not.toContainText('Cloud runner is up');
+  await picture('start');
+
+  // The batch starts, and ends; one run of it went on with a second machine.
+  for (const id of ['batch-1', 'batch-2', 'batch-3']) starts[id] = started(-230);
+  batch = 'running';
+  await page.clock.fastForward(20_001);
+  await expect(drawer.locator('.run-startup-step')).toHaveCount(0);
+  await expect(logs).toContainText('The run has started. The machine took 2 min 05 s to start.');
+  await expect(page.locator('.island-peek-line')).toHaveCount(0);
+  starts['batch-3'].push({ code: 'machine', at: at(200), provider: 'aws', region: 'us-east-1', again: true }, { code: 'started', at: at(290), again: true });
+  batch = 'completed';
+  await page.clock.fastForward(20_001);
+  await expect(card('(1/3)').locator('.run-row-duration')).toHaveText('Start-up 2 min 05 s, work 7 min 00 s');
+  await expect(card('(3/3)').locator('.run-row-duration')).toHaveText('Start-up 2 min 05 s, work 5 min 25 s, waiting 1 min 35 s');
+  await picture('ended');
+
+  // The page is loaded again, in Spanish.
+  await page.addInitScript(() => localStorage.setItem('bionodulo.language', 'es'));
+  await page.reload();
+  await expect(page.locator('button.run-split-main')).toBeVisible({ timeout: 20_000 });
+  await toggleHistory(page);
+  await expect(card('Variant calling').locator('.run-startup-step')).toContainText('Comprobando que tu ejecución está aislada de la máquina y de su red.');
+  await expect(card('(3/3)').locator('.run-row-duration')).toHaveText('Arranque 2 min 05 s, trabajo 5 min 25 s, espera 1 min 35 s');
+  await page.locator('nav.left-rail').getByRole('button', { name: /^Consola/ }).click();
+  await logs.getByRole('button', { name: 'Expandir todo', exact: true }).click();
+  await expect(logs).toContainText('Una máquina nueva está lista en AWS, us-east-1.');
+  await expect(logs).toContainText('Probando Oracle Cloud, us-ashburn-1.');
+  await page.clock.fastForward(1_600);
+  await expect(page.locator('.island-peek-line .run-startup-step')).toBeVisible();
+  await picture('inicio');
 });
 
 test('does not request team run summaries before a signed-in team identity exists', async ({ editorHost, page }) => {

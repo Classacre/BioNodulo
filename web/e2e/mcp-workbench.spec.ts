@@ -31,15 +31,15 @@ type ChatFrame = {
 };
 /** What was done to the workflow, newest first. */
 const AUDIT = [
-  { id: 'e5', at: '2026-10-01T09:30:00Z', action: 'run_submit', person: 'Fixture researcher', mine: true, app: 'ChatGPT', assistant: true, changes: null, runId: 'r1' },
-  { id: 'e4', at: '2026-10-01T09:20:00Z', action: 'update', person: 'Fixture researcher', mine: true, app: 'ChatGPT', assistant: true, runId: null, changes: {
+  { id: 'e5', at: '2026-10-01T09:30:00Z', action: 'run_submit', person: 'Fixture researcher', mine: true, app: 'ChatGPT', assistant: true, notes: [], changes: null, runId: 'r1' },
+  { id: 'e4', at: '2026-10-01T09:20:00Z', action: 'update', person: 'Fixture researcher', mine: true, app: 'ChatGPT', assistant: true, notes: [], runId: null, changes: {
     added: [{ id: 'normalize', type: 'normalize_data' }, { id: 'gone', type: 'merge_tables', title: 'Put both tables together' }], removed: [],
     changed: [{ id: 'input', type: 'input_file', params: ['file', 'source'] }], linksAdded: 2, linksRemoved: 0, moved: 0 } },
-  { id: 'e3', at: '2026-10-01T09:00:00Z', action: 'update', person: 'Fixture researcher', mine: true, app: 'ChatGPT', assistant: false, runId: null, changes: {
+  { id: 'e3', at: '2026-10-01T09:00:00Z', action: 'update', person: 'Fixture researcher', mine: true, app: 'ChatGPT', assistant: false, notes: [], runId: null, changes: {
     added: [], removed: [], changed: [], linksAdded: 0, linksRemoved: 0, moved: 2 } },
-  { id: 'e2', at: '2026-09-30T15:00:00Z', action: 'update', person: 'Ada Lovelace', mine: false, app: null, assistant: true, runId: null, changes: {
+  { id: 'e2', at: '2026-09-30T15:00:00Z', action: 'update', person: 'Ada Lovelace', mine: false, app: null, assistant: true, notes: [], runId: null, changes: {
     added: [], removed: [], changed: [{ id: 'normalize', type: 'normalize_data', params: ['method'] }], linksAdded: 0, linksRemoved: 0, moved: 0 } },
-  { id: 'e1', at: '2026-09-30T14:00:00Z', action: 'create', person: 'Ada Lovelace', mine: false, app: null, assistant: false, changes: null, runId: null },
+  { id: 'e1', at: '2026-09-30T14:00:00Z', action: 'create', person: 'Ada Lovelace', mine: false, app: null, assistant: false, notes: [], changes: null, runId: null },
 ];
 
 /** What a chat gives the frame before the app has asked for a height. */

@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { McpCloudRuntime, type ConfirmPaidRun } from './cloudRuntime';
+import { McpCloudRuntime, type ConfirmPaidRun, type PaidRunReview } from './cloudRuntime';
+import { paidRunQuestion } from './paidRunQuestion';
 import { installMcpRuntime } from './runtime';
 import type { WorkbenchHost, RecordValue } from './hostUtils';
 import { apiGet } from '../api/client';
 import { getCloudWorkflow } from '../api/website';
+import { setLanguage } from '../i18n';
 
 const row = { id: 'workflow', name: 'Cloud graph', description: null, definition: { nodes: [], edges: [] }, updatedAt: '2026-10-01T00:00:00Z' };
 function fixture(review: ConfirmPaidRun = vi.fn(async () => true)) {
@@ -149,6 +151,38 @@ describe('Full cloud app MCP transport', () => {
     await submit();
     expect(review).toHaveBeenCalledTimes(3);
   });
+  it('shows the machine that is charged in review, and the size asked for when it is smaller', async () => {
+    const review = vi.fn(async (_review: PaidRunReview) => false);
+    let estimate: RecordValue = { allowed: true, creditsPerHour: 22, vcpu: 4, ramGb: 32, gpuCount: null, requested: { vcpu: 2, ramGb: 17 } };
+    const { runtime, tool } = fixture(review);
+    await runtime.connect();
+    tool.mockImplementation(async (_name: string, args: RecordValue = {}) => ({
+      status: 200, content_type: 'application/json', body: args.path === '/api/billing/credits' ? { remaining: 1234 } : estimate as never,
+    }));
+    const ask = async () => {
+      await expect(runtime.request('website', '/runs', { method: 'POST', body: runBody({ compute: { vcpu: 2, ramGb: 17 } }) })).rejects.toThrow('cancelled');
+      return review.mock.lastCall![0];
+    };
+    const larger = await ask();
+    expect(larger).toMatchObject({ vcpu: 4, ramGb: 32, creditsPerHour: 22, requested: { vcpu: 2, ramGb: 17 } });
+    expect(paidRunQuestion(larger).message).toBe(
+      'Run the saved workflow workflow on 4 vCPU / 32 GB for team team? '
+      + 'You asked for 2 vCPU / 17 GB: the next machine is 4 vCPU / 32 GB, and the run is charged for that one. '
+      + 'The rate is 22 BioNodulo credits per hour; 1,234 credits remain. The final charge depends on duration. This authorizes one run attempt.');
+    await setLanguage('es');
+    expect(paidRunQuestion(larger).message).toContain('Pediste 2 vCPU / 17 GB: la máquina siguiente es 4 vCPU / 32 GB, y se cobra por esa.');
+    await setLanguage('en');
+
+    // The machine asked for, an older website and a GPU worker have nothing to add.
+    for (const answer of [{ requested: { vcpu: 4, ramGb: 32 } }, { requested: undefined }, { gpuCount: 2 }]) {
+      estimate = { ...estimate, requested: { vcpu: 2, ramGb: 17 }, ...answer };
+      const same = await ask();
+      expect(same).not.toHaveProperty('requested');
+      expect(paidRunQuestion(same).message).not.toContain('You asked for');
+    }
+    expect(paidRunQuestion(await ask()).message).toContain('4 vCPU / 32 GB with 2 A10 GPU(s)');
+  });
+
   it('forwards GPU compute to the cost estimate and shows the GPU count in review', async () => {
     const review = vi.fn(async () => true);
     const { runtime, tool, tabs } = fixture(review);

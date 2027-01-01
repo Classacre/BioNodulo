@@ -215,17 +215,22 @@ async def estimate_run_cost(
 ) -> Any:
     """Get the credit rate per second/hour of a machine size and whether the plan allows it.
 
-    Also returns the plan's limits and the rates every price is computed
-    from. Size the machine with vcpu and ram_gb, or resource_profile "gpu"
-    for a GPU worker; with no size the estimate is for 2 vCPU / 16 GB.
+    There is a fixed list of machines. Ask for what the workflow needs: the run
+    gets, and is charged for, the smallest machine that covers it. `vcpu` and
+    `ramGb` in the answer are that machine, `requested` is what was asked for,
+    `notice` says when the machine is larger (tell the user), and `machines`
+    lists them all, cheapest first. Also returns the plan's limits and the
+    rates every price is computed from. Size the machine with vcpu and ram_gb,
+    or resource_profile "gpu" for a GPU worker; with no size the estimate is
+    for 2 vCPU / 16 GB.
 
     Args:
-        vcpu: Number of virtual CPUs (with ram_gb).
-        ram_gb: RAM in GB (with vcpu).
+        vcpu: Virtual CPUs needed, up to 128 (with ram_gb).
+        ram_gb: RAM needed in GB, up to 1024 (with vcpu).
         resource_profile: "gpu" for an A10 worker (vcpu and ram_gb then size its
-            CPU and RAM). The other names are retired presets that run as fixed
-            sizes (vCPU / GB RAM): micro 1/4, small 2/16, medium 8/64,
-            large 16/128, xlarge 32/256, extreme 64/1024.
+            CPU and RAM). The other names are retired presets that run on fixed
+            machines (vCPU / GB RAM): micro 2/8, small 2/16, medium 8/64,
+            large 16/128, xlarge 32/256, extreme 128/1024.
         gpu_count: A10 GPUs, 1 to 4; only with resource_profile "gpu".
     """
     sizing = _sizing(vcpu, ram_gb, resource_profile, gpu_count)
@@ -361,16 +366,19 @@ async def submit_run(
 
     Returns {runId, status: "queued"} — poll with get_run_status. Size the
     machine with vcpu and ram_gb, or resource_profile "gpu" for a GPU worker;
-    with no size the run gets 2 vCPU / 16 GB.
+    with no size the run gets 2 vCPU / 16 GB. The run gets, and is charged for,
+    the smallest machine that covers the size: `machine` in the answer names
+    it, and `notice` says when it is larger than asked for (tell the user).
+    estimate_run_cost shows it before the run.
 
     Args:
         workflow_id: Id of a saved workflow (see list_workflows).
-        vcpu: Number of virtual CPUs (with ram_gb).
-        ram_gb: RAM in GB (with vcpu).
+        vcpu: Virtual CPUs needed, up to 128 (with ram_gb).
+        ram_gb: RAM needed in GB, up to 1024 (with vcpu).
         resource_profile: "gpu" for an A10 worker (vcpu and ram_gb then size its
-            CPU and RAM). The other names are retired presets that run as fixed
-            sizes (vCPU / GB RAM): micro 1/4, small 2/16, medium 8/64,
-            large 16/128, xlarge 32/256, extreme 64/1024.
+            CPU and RAM). The other names are retired presets that run on fixed
+            machines (vCPU / GB RAM): micro 2/8, small 2/16, medium 8/64,
+            large 16/128, xlarge 32/256, extreme 128/1024.
         gpu_count: A10 GPUs, 1 to 4; only with resource_profile "gpu".
         parameters: Workflow parameter overrides.
         inputs: Uploads the run reads: {"artifacts": {"<the exact text the step or

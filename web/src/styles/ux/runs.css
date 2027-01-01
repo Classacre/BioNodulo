@@ -125,6 +125,7 @@
   font-size: 12px;
 }
 .run-row .queue-run-meta {
+  row-gap: 2px;
   color: var(--text-2);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
@@ -141,6 +142,7 @@
   line-clamp: 2;
   overflow: hidden;
 }
+.run-row .run-startup-step { color: var(--text-2); font-size: 11px; line-height: 1.35; }
 .run-row .queue-run-actions {
   gap: 4px;
   margin-top: 1px;

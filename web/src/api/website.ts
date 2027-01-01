@@ -374,13 +374,16 @@ async function pollingRequest<T>(path: string, signal: AbortSignal, read: (value
   }
 }
 
+/** `startup` is outside the shared contract; features/runs/runStartup.tsx reads it. */
+export type CloudRunSnapshot = RunSnapshot & { startup?: unknown };
+
 /**
  * The state of a run. With a number for `logs` the website answers only the
  * log text after that offset (or the whole log with `logsReset`); an older
  * website ignores it and leaves `logsLength` out: its answer is the whole log
  * every time. With 'none' it answers no log text.
  */
-export function getCloudRunForPolling(runId: string, signal: AbortSignal, logs?: number | 'none'): Promise<RunSnapshot> {
+export function getCloudRunForPolling(runId: string, signal: AbortSignal, logs?: number | 'none'): Promise<CloudRunSnapshot> {
   const query = logs === undefined ? '' : logs === 'none' ? '?logs=none' : `?logsFrom=${logs}`;
   return pollingRequest(`/runs/${encodeURIComponent(runId)}${query}`, signal, value => {
     const snapshot = value as RunSnapshot | null;

@@ -152,6 +152,9 @@ export async function submitCloudRun(wf: Workflow, options: RunOptions | undefin
     // It runs, in the account it was started in: not a failure, and no run of the account that is open now.
     throw new FormerAccountRunError('The run was started in the account used before.');
   }
+  // Outside the shared contract: there when the run got a larger machine than it asked for.
+  const { notice, machine } = res as { notice?: string; machine?: unknown };
+  if (notice) void import('../features/cloudRuns/machines').then(machines => machines.sayLargerMachine(machine), () => undefined);
   return {
     run_id: res.runId,
     status: 'submitted',

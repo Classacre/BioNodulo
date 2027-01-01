@@ -65,7 +65,7 @@ export function upsertRun(runs: RunRecord[], incoming: IncomingRun): RunRecord[]
     : [merged, ...runs];
 }
 
-export function isActiveRun(run: RunRecord): boolean {
+export function isActiveRun(run: Pick<RunRecord, 'status'>): boolean {
   return run.status === 'pending' || run.status === 'running';
 }
 

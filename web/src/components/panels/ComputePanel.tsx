@@ -2,22 +2,26 @@ import { useEffect, useMemo } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
+import MachinePicker from './MachinePicker';
 import { useComputeTerms } from '../../features/cloudRuns/computeRates';
+import {
+  computeAutoNote,
+  MIN_GB_PER_VCPU,
+  recommendComputeSpec,
+  specFromRecommendation,
+  type RecommenderEdge,
+  type RecommenderNode,
+} from '../../features/cloudRuns/computeSizing';
+import { askedSizeAtom, covers, machineFor, sameSize, sizeText } from '../../features/cloudRuns/machines';
 import { authUserAtom, cloudAccountReadyAtom, cloudConfigAtom, computeAutoAtom, computeSpecAtom } from '../../state/appAtoms';
 import {
   clampGpuSpec,
-  computeAutoNote,
   customComputeRate,
   gpuComputeRate,
-  MIN_GB_PER_VCPU,
-  recommendComputeSpec,
   specCreditsPerHour,
-  specFromRecommendation,
   specGpuCount,
   specLabel,
   type ComputeSpec,
-  type RecommenderEdge,
-  type RecommenderNode,
 } from '../../utils/computeSpec';
 import type { NodeMetadata } from '../../types';
 import '../../i18n/locales/en-surfaces/compute';
@@ -31,12 +35,13 @@ interface ComputePanelProps {
 }
 
 /**
- * Cloud compute selector embedded in the editor's left rail (signed-in only).
- * Pure sliders — CPU, RAM, and GPU count (0 = CPU-only, 1-4 = A10 workers) —
- * no preset buttons: any combination maps onto a cloud shape via the dispatch
- * optimizer (OCI first, AWS fallback). While auto-size is on, the spec tracks
- * the workflow (threads demand per concurrent stage, GPU-requiring nodes) and
- * any manual edit turns auto off. Prices and limits are the website's
+ * Cloud compute selector embedded in the editor's left rail (signed-in only): a
+ * GPU count (0 = CPU-only, 1-4 = A10 workers), and for a CPU run one of the
+ * machines the website has. A GPU worker has sliders for its CPU and RAM, and so
+ * has a CPU run where the website names no machines. While auto-size is on, the
+ * size tracks the workflow (threads demand per concurrent stage, GPU-requiring
+ * nodes) and any manual edit turns auto off. Where the machine is larger than
+ * the need, the panel says so. Prices, machines and limits are the website's
  * (features/cloudRuns/computeRates).
  */
 export default function ComputePanel({ onClose, nodes, edges, objectInfo }: ComputePanelProps) {
@@ -44,7 +49,8 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
   const cloudConfig = useAtomValue(cloudConfigAtom);
   const [spec, setSpec] = useAtom(computeSpecAtom);
   const [auto, setAuto] = useAtom(computeAutoAtom);
-  const { rates, caps, plan } = useComputeTerms();
+  const { rates, caps, plan, machines, waiting } = useComputeTerms();
+  const [asked, setAsked] = useAtom(askedSizeAtom);
   const accountUrl = cloudConfig?.accountUrl ?? null;
   const ready = useAtomValue(cloudAccountReadyAtom);
   const authUser = useAtomValue(authUserAtom);
@@ -60,23 +66,42 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
 
   // Auto-size: follow the workflow until the user takes manual control.
   useEffect(() => {
-    if (!auto) return;
-    const next = specFromRecommendation(recommendation, caps, rates);
+    // Until the website has named its machines there is none to choose.
+    if (!auto || waiting) return;
+    const next = specFromRecommendation(recommendation, caps, rates, machines);
     setSpec(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [auto, recommendation, caps.maxVcpu, caps.maxRamGb, rates]);
+  }, [auto, recommendation, caps.maxVcpu, caps.maxRamGb, rates, machines, waiting]);
+
+  /** What the run needs, or the person chose before, where its machine is another: one sentence that names both. */
+  const sizeNote = () => {
+    if (!machines?.length || isGpu) return null;
+    const need = auto ? recommendation : asked ?? spec;
+    const machine = machines.some(one => sameSize(one, spec)) ? spec : machines[machines.length - 1];
+    if (sameSize(need, machine)) return null;
+    const sizes = { need: sizeText(need), machine: sizeText(machine) };
+    if (covers(machine, need)) return t(auto ? 'compute.needsNext' : 'compute.choseNext', sizes);
+    return t(auto ? 'compute.needsLargest' : 'compute.choseLargest', sizes);
+  };
+  const note = sizeNote();
 
   const upgradeUrl = accountUrl ? `${accountUrl.replace(/\/+$/, '')}/pricing` : null;
   // An unknown plan has the limits of the free one, which every plan allows.
   const freeLimits = !plan || plan === 'free';
 
-  /** Any manual slider edit: apply the change and stop tracking the workflow. */
+  /** Any manual edit: apply the change and stop tracking the workflow. */
   const applyManual = (next: ComputeSpec) => {
     setAuto(false);
+    setAsked(null);
     setSpec(next);
   };
 
   const setCustom = (vcpu: number, ramGb: number) => {
+    const machine = machines && (machineFor({ vcpu, ramGb }, machines) ?? machines[machines.length - 1]);
+    if (machine) {
+      applyManual({ kind: 'custom', vcpu: machine.vcpu, ramGb: machine.ramGb });
+      return;
+    }
     const clampedVcpu = Math.min(caps.maxVcpu, Math.max(1, vcpu));
     const clampedRam = Math.min(
       caps.maxRamGb,
@@ -91,11 +116,12 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
     });
   };
 
-  /** GPU count drives the mode: 0 = CPU sliders, 1-4 = A10 worker sliders. */
+  /** GPU count drives the mode: 0 = a CPU machine, 1-4 = A10 worker sliders. */
   const setGpuCount = (count: number) => {
     if (count <= 0) {
-      // Keep sensible CPU dims when dropping the GPU: same vCPU, RAM floored at
-      // the CPU minimum ratio and the plan cap.
+      // Keep sensible CPU dims when dropping the GPU: the machine that covers
+      // them, or the same vCPU with the RAM floored at the minimum ratio and
+      // the plan cap.
       setCustom(spec.vcpu, spec.ramGb);
       return;
     }
@@ -154,7 +180,7 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
           </div>
           <button
             className={`btn btn-sm ${auto ? 'btn-primary' : ''}`}
-            onClick={() => setAuto(!auto)}
+            onClick={() => { setAsked(null); setAuto(!auto); }}
             title={t('compute.autoTitle')}
           >
             {auto ? t('compute.autoOn') : t('compute.autoEnable')}
@@ -162,21 +188,22 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
         </div>
 
         {/* Current selection summary */}
-        <div style={{
-          border: '1px solid var(--border, rgba(127,127,127,0.25))', borderRadius: 8,
-          padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        }}>
-          <div>
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('compute.selected')}</div>
-            <div style={{ fontWeight: 600 }}>{specLabel(spec, rates)}</div>
+        <div style={{ border: '1px solid var(--border, rgba(127,127,127,0.25))', borderRadius: 8, padding: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('compute.selected')}</div>
+              <div style={{ fontWeight: 600 }}>{specLabel(spec, rates)}</div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontWeight: 600 }}>{creditsPerHour.toLocaleString()}</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('compute.creditsPerHour')}</div>
+            </div>
           </div>
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ fontWeight: 600 }}>{creditsPerHour.toLocaleString()}</div>
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('compute.creditsPerHour')}</div>
-          </div>
+          {/* Always there, so that a screen reader hears it when it changes. */}
+          <div role="status" style={note ? { marginTop: 8, fontSize: 12, textWrap: 'balance' } : undefined}>{note}</div>
         </div>
 
-        {/* Sliders — GPU count first: 0 = CPU-only, 1-4 = A10 workers. */}
+        {/* GPU count first: 0 = a CPU machine, 1-4 = A10 workers with sliders. */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {sliderRow(
             t('compute.gpuCount'),
@@ -212,6 +239,10 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
                 {t('compute.gpuAutoMatch')}
               </div>
             </>
+          ) : waiting ? (
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('compute.asking')}</div>
+          ) : machines?.length ? (
+            <MachinePicker machines={machines} rates={rates} value={spec} onPick={size => applyManual({ kind: 'custom', ...size })} />
           ) : (
             <>
               {sliderRow(
