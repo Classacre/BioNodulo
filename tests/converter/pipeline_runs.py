@@ -134,6 +134,71 @@ class Prepared(_Mine, CommandNode):
         (outputs[0].parent / "prepared.txt").write_text(f"prepared {text}")
 
 
+class Staged(_Mine, CommandNode):
+    """Puts its input under another name into its folder, writes its program there, and looks at the result."""
+    NODE_ID = "xp_staged"
+    RETURN_TYPES = ("FILE",)
+    RETURN_NAMES = ("copy",)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"file": ("FILE", {}), "word": ("STRING", {"default": "x"})}}
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs):
+        return Path(inputs["file"]).is_file() or "no file"
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs, output_dir):
+        super().PLAN_OUTPUTS(inputs, output_dir)
+        return [Path(output_dir) / cls.NODE_ID / "copy.txt"]
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs, outputs):
+        import os
+        if Path(inputs["file"]).stat().st_size == 0:
+            raise ValueError("empty")
+        folder = outputs[0].parent
+        (folder / "in put").mkdir()
+        os.link(inputs["file"], folder / "in put" / "text.txt")
+        lines = [
+            f"text = open({json.dumps((folder / 'in put' / 'text.txt').as_posix())}).read()",
+            f"open({json.dumps(outputs[0].as_posix())}, 'w').write(text + {inputs['word']!r})", "",
+        ]
+        (folder / "program.py").write_text("\\n".join(lines), encoding="utf-8")
+
+    @classmethod
+    def render_command(cls, inputs):
+        return ["python", inputs["output"] + "/program.py"]
+
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs, outputs):
+        if not outputs[0].is_file() or outputs[0].stat().st_size == 0:
+            raise RuntimeError("nothing was copied")
+
+
+class Full(_Mine, CommandNode):
+    """Leaves its folder, and asks for its files from the root of the disk."""
+    NODE_ID = "xp_full"
+    RETURN_TYPES = ("FILE",)
+    RETURN_NAMES = ("out",)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"file": ("FILE", {})}, "optional": {"folder": ("DIRECTORY", {})}}
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs, output_dir):
+        super().PLAN_OUTPUTS(inputs, output_dir)
+        return [Path(output_dir) / cls.NODE_ID / "out.txt"]
+
+    @classmethod
+    def render_command(cls, inputs):
+        import os
+        code = "import os, sys; os.chdir(sys.argv[2]); open(sys.argv[3], 'w').write(open(sys.argv[1]).read() + str(sorted(os.listdir('.'))))"
+        return ["python", "-c", code, os.path.abspath(inputs["file"]), inputs["folder"], inputs["output"] + "/out.txt"]
+
+
 class Kinds(_Mine, BaseNode):
     """Hands on values of every kind, with paths of its own and of the step before it."""
     NODE_ID = "xp_kinds"
@@ -458,6 +523,9 @@ def _read_only(folder: Path, on: bool) -> None:
 def in_shell(command: str, folder: Path, **environment: str) -> subprocess.CompletedProcess[str]:
     """Run a step's command in a POSIX shell, as a pipeline does."""
     shell = "sh" if os.name != "nt" else str(Path(posix_shell_program()).with_name("sh.exe"))
+    if os.name == "nt":
+        # Git Bash names its places in a way no program of Windows knows inside a file. Pipelines run on Linux.
+        command = command.replace("here=$PWD", "here=$(pwd -W)")
     path = os.pathsep.join([os.path.dirname(sys.executable), os.environ["PATH"]])
     env = {**os.environ, "PATH": path, "PYTHONPATH": str(REPOSITORY), "PYTHONDONTWRITEBYTECODE": "1", **environment}
     return subprocess.run(

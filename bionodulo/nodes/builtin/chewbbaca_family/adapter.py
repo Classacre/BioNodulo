@@ -650,6 +650,7 @@ class _ChewBBACADownloadSchemaContract(ChewBBACAContractNode):
     """Download chewBBACA schemas from Chewie-NS."""
 
     LEGACY_NODE_ID = "chewbbaca_downloadschema"
+    ONLINE_SERVICE = "Chewie-NS"
     DISPLAY_NAME = "chewBBACA DownloadSchema"
     REQUIRED_CONDA_PACKAGES = ["chewbbaca", "blast", "zip", "fasttree"]
     CATEGORY = "typing"

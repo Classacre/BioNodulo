@@ -175,6 +175,7 @@ class PDBDownloadNode(BaseNode):
     """Download protein structures and entry metadata from RCSB PDB."""
 
     LEGACY_NODE_ID = "pdb_download"
+    ONLINE_SERVICE = "RCSB PDB"
     DISPLAY_NAME = "PDB Download"
     CATEGORY = "api"
     DESCRIPTION = "Download protein structures from RCSB PDB in PDB, mmCIF, XML, or structure-factor format."

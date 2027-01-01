@@ -23,6 +23,7 @@ class NCBIESearchNode(BaseNode):
     """Search one Entrez database and return the documented UID list."""
 
     NODE_ID = "ncbi_esearch"
+    ONLINE_SERVICE = "NCBI"
     DISPLAY_NAME = "NCBI ESearch"
     CATEGORY = "databases"
     DESCRIPTION = "Search an NCBI Entrez database and return matching UIDs."

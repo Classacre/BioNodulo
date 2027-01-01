@@ -162,6 +162,7 @@ class AlphaFoldDBNode(BaseNode):
     """Fetch model metadata and linked structure artifacts by UniProt accession."""
 
     LEGACY_NODE_ID = "alphafold_db"
+    ONLINE_SERVICE = "AlphaFold DB"
     DISPLAY_NAME = "AlphaFold DB"
     CATEGORY = "databases"
     DESCRIPTION = "Fetch predicted protein structure artifacts and metadata from AlphaFold DB API 1.0.0."

@@ -9,6 +9,7 @@ from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import (
     pin_contract,
 )
 from bionodulo.nodes.table_columns import UnpacksTablesNode
+from bionodulo.nodes.command_node import only_runs_its_command
 
 class FaSplitNode(UnpacksTablesNode):
     """Split a FASTA file into multiple FASTA files."""
@@ -123,6 +124,7 @@ class FaSplitNode(UnpacksTablesNode):
             raise ValueError("fasplit did not plan its output_list directory")
         return mapped
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         result = await super().run(**kwargs)
         mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in result])

@@ -20,8 +20,10 @@ vi.mock('../utils', async importOriginal => ({
 }));
 
 const {
-  DEFAULT_EXPORT_OPTIONS, EXPORT_SPECS, downloadWorkflowJson, exportSpec, workflowJson,
+  DEFAULT_EXPORT_OPTIONS, downloadExport, EXPORT_SPECS, downloadWorkflowJson, exportSpec, workflowJson,
 } = await import('../features/export/exportSpecs');
+
+const PIPELINES = ['snakemake', 'nextflow', 'cwl', 'galaxy'];
 
 const fixture: Workflow = {
   id: 'wf-qc', version: '2.0', app: 'bionodulo', name: 'My QC flow', description: '',
@@ -31,7 +33,10 @@ const fixture: Workflow = {
 
 beforeEach(() => {
   apiMocks.apiPost.mockReset();
-  apiMocks.apiPost.mockImplementation(async (_path: string, body: { format: string }) => ({ content: `converted to ${body.format}` }));
+  apiMocks.apiPost.mockImplementation(async (_path: string, body: { format: string }) => ({
+    content: `converted to ${body.format}`,
+    ...(PIPELINES.includes(body.format) ? { files: { 'main.txt': `converted to ${body.format}`, 'envs/fastqc.yaml': 'channels:', 'README.md': '# Grüße' } } : {}),
+  }));
   thumbnailMocks.renderExportPicturePng.mockReset();
   thumbnailMocks.renderExportPicturePng.mockResolvedValue('data:image/png;base64,iVBORw0KGgo=');
   utilsMocks.saveToFile.mockReset();
@@ -47,7 +52,9 @@ describe('export formats', () => {
     expect(spec.mime(DEFAULT_EXPORT_OPTIONS)).toMatch(/^[a-z]+\/[\w.+-]+$/);
     const content = await spec.generate(fixture, DEFAULT_EXPORT_OPTIONS);
     if (content.kind === 'image') expect(content.dataUrl).toMatch(/^data:image\/png;base64,.+/);
+    else if (content.kind === 'files') expect(content.files.map(file => file.path)).toEqual(['main.txt', 'envs/fastqc.yaml', 'README.md']);
     else expect(content.text.length).toBeGreaterThan(0);
+    expect(content.kind === 'files').toBe(PIPELINES.includes(spec.id));
   });
 
   it('send each converter its own format, and the references their sub-format', async () => {
@@ -56,6 +63,21 @@ describe('export formats', () => {
     expect(apiMocks.apiPost.mock.calls.map(([, body]) => body.format)).toEqual(['cwl', 'bibtex']);
     expect(exportSpec('references').extension({ ...DEFAULT_EXPORT_OPTIONS, references: 'csv' })).toBe('.csv');
     expect(exportSpec('references').mime({ ...DEFAULT_EXPORT_OPTIONS, references: 'csv' })).toBe('text/csv');
+  });
+
+  it('download a pipeline as one ZIP, its files in a folder of their own', async () => {
+    const saved: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(blob => { saved.push(blob as Blob); return 'blob:x'; });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const named = { ...fixture, name: 'QC: a/b' };
+    const spec = exportSpec('nextflow');
+    const content = await spec.generate(named, DEFAULT_EXPORT_OPTIONS);
+    expect(downloadExport(spec, content, named, DEFAULT_EXPORT_OPTIONS, {})).toBe('QC: a/b-nextflow.zip');
+    expect(click).toHaveBeenCalledOnce();
+    const text = new TextDecoder().decode(await saved[0].arrayBuffer());
+    for (const path of ['QC- a-b-nextflow/main.txt', 'QC- a-b-nextflow/envs/fastqc.yaml', 'QC- a-b-nextflow/README.md', '# Grüße']) expect(text).toContain(path);
+    vi.restoreAllMocks();
   });
 
   it('render the image with its options', async () => {

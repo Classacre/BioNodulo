@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Mapping
 
 from bionodulo.core.paths import new_script_folder
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, only_runs_its_command
 
 
 # Cell Ranger 9.0.1 asks for these files of a reference before it counts
@@ -154,6 +154,7 @@ class PythonScriptNode(CommandNode):
             script_path = cls._prepare_script(inputs, outputs)
         return ["python", str(script_path)]
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> tuple[str, ...]:
         context = kwargs.get("context")
         result = await super().run(**kwargs)

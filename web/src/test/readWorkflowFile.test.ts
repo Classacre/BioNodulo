@@ -88,6 +88,11 @@ describe('what counts as a workflow', () => {
     expect(asWorkflow({ nodes: [], edges: [] })).not.toBeNull();
   });
 
+  it('leaves out how the steps of an exported pipeline run there, which the assistant would refuse', () => {
+    const workflow = { name: 'QC', nodes: [node('a')], edges: [] };
+    expect(asWorkflow({ ...workflow, portable: { steps: { a: {} } } })).toEqual(workflow);
+  });
+
   it.each([
     ['to a missing node', link('a', 'missing')],
     ['in a flat form', { source: 'a', source_output: 'out', target: 'b', target_input: 'in' }],

@@ -42,7 +42,7 @@ compute, and inside AI clients that can show an app.
 | **Find tools** | Search the node library, and see in the [Tool Atlas](docs/tool-atlas.md) which tools fit together. |
 | **Run where you work** | On your own computer, or in the cloud with an account and credits. The app installs the tools a workflow needs. |
 | **Work with an AI** | Let the built-in assistant or your own AI client draft and change a workflow and read its results. |
-| **Share and reproduce** | Work on a workflow together, [export it](docs/workflow-portability.md) as far as another format can hold it, and collect the references of its tools. |
+| **Share and reproduce** | Work on a workflow together, [export it](docs/workflow-portability.md) as a Snakemake, Nextflow, CWL or Galaxy pipeline, and collect the references of its tools. |
 
 A link in the Tool Atlas helps you find a tool. It does not prove that two tools
 fit scientifically. Entries of the [bio.tools catalogue](docs/cwl-integration.md#the-biotools-reference-toolbox)

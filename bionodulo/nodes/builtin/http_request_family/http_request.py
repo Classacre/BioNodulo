@@ -271,6 +271,7 @@ class HTTPRequestNode(BaseNode):
     """Make a generic HTTP request and write the response body to disk."""
 
     NODE_ID = "http_request"
+    ONLINE_SERVICE = "the address in its settings"
     DISPLAY_NAME = "HTTP Request"
     CATEGORY = "api"
     DESCRIPTION = (

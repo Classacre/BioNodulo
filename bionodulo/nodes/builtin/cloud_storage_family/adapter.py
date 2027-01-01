@@ -247,6 +247,7 @@ class S3BaseNode(BaseNode):
         return str(value if value is not None else "").strip().lower() in {"true", "1", "yes", "on"}
 
     CATEGORY = "storage"
+    ONLINE_SERVICE = "Amazon S3"
     SEARCH_ALIASES: ClassVar[list[str]] = ["s3", "aws", "cloud storage", "object storage", "bucket"]
     REQUIRES_EXTERNAL_TOOLS = True
     REQUIRED_EXECUTABLES = ["aws"]

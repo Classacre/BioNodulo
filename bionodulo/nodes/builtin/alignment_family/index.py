@@ -8,6 +8,7 @@ from typing import Any, Optional
 from .adapter import (
     BWA_INDEX_DIRECTORY,
     BWA_INDEX_FASTA,
+    BWA_INDEX_SUFFIXES,
     BwaCommandNode,
     bwa_source_urls,
     find_index_prefix,
@@ -93,6 +94,10 @@ class BWAIndexNode(BwaCommandNode):
         """Verify before the shared cache is written, not after run() returns."""
         if outputs:
             find_index_prefix(outputs[0])
+
+    @classmethod
+    def FILES_IN_OUTPUTS(cls, inputs: dict[str, Any]) -> dict[str, tuple[tuple[str, ...], ...]]:
+        return {"indexed_reference": ((BWA_INDEX_FASTA, *(f"{BWA_INDEX_FASTA}{suffix}" for suffix in BWA_INDEX_SUFFIXES)),)}
 
     @classmethod
     def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:

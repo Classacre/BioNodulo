@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, only_runs_its_command
 
 from .adapter import path_value
 from .evidence import source_pinned
@@ -32,5 +32,6 @@ class FastTreeNode(_FastTreeContract):
         node_out.mkdir(parents=True, exist_ok=True)
         return [node_out / "tree.nwk"]
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         return await CommandNode.run(self, **kwargs)

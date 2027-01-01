@@ -20,15 +20,13 @@ import pytest
 
 import bionodulo.ai.tools as tools_module
 from bionodulo.ai.tools import ToolContext, execute_tool
-from bionodulo.converter.roundtrip import (
-    restore_workflow_bundle,
-    restore_workflow_document,
-    restore_workflow_source,
-)
+from bionodulo.converter.roundtrip import restore_workflow_document, restore_workflow_source
+from bionodulo.converter.snakemake_converter import import_from_snakemake
 from bionodulo.provenance.rocrate_export import write_run_crate
 from bionodulo.provenance.workflow_embed import embed_workflow_in_outputs, extract_workflow
-from bionodulo.workflow.export import export_workflow
+from bionodulo.workflow.export import export_pipeline, export_workflow
 from bionodulo.workflow.workflow_file import workflow_for_file
+from tests.support.builtin_registry import shared_builtin_registry
 
 
 def _workflow() -> dict[str, Any]:
@@ -56,19 +54,6 @@ def _workflow() -> dict[str, Any]:
     }
 
 
-def _table_workflow() -> dict[str, Any]:
-    """The same with a table step in the frame, which the CWL export handles."""
-    workflow = _workflow()
-    workflow["nodes"] = [workflow["nodes"][0], {
-        "id": "norm", "type": "normalize_data", "position": [0, 0], "parentId": "qc_frame",
-        "inputs": {"table": {"type": "FILE"}},
-        "params": {"method": "min_max", "id_columns": "gene", "axis": "columns", "output_type": "TSV"},
-        "outputs": {"normalized_table": {"path": "results/norm/normalized.tsv"}},
-    }]
-    workflow["edges"] = []
-    return workflow
-
-
 def _as_file(workflow: dict[str, Any]) -> dict[str, Any]:
     return {**workflow, "groups": []}
 
@@ -88,18 +73,22 @@ def test_the_json_export_carries_an_empty_list() -> None:
 
 
 RESTORE = {
-    "snakemake": lambda content: restore_workflow_source(content, "#"),
+    "snakemake": import_from_snakemake,
     "nextflow": lambda content: restore_workflow_source(content, "//"),
     "galaxy": lambda content: restore_workflow_document(json.loads(content)),
-    "cwl": lambda content: restore_workflow_bundle(json.loads(content)),
+    "cwl": lambda content: restore_workflow_source(content, "#"),
 }
+
+
+def _main_file(workflow: dict[str, Any], fmt: str) -> str:
+    return next(iter(export_pipeline(workflow, fmt, shared_builtin_registry()).values()))
 
 
 @pytest.mark.parametrize("fmt", sorted(RESTORE))
 def test_a_converter_export_restores_with_an_empty_list(fmt: str) -> None:
     # What the import of an older engine hands its editor: the workflow the export embedded.
-    workflow = _table_workflow() if fmt == "cwl" else _workflow()
-    restored = RESTORE[fmt](export_workflow(workflow, fmt))
+    workflow = _workflow()
+    restored = RESTORE[fmt](_main_file(workflow, fmt))
     assert restored == _as_file(workflow)
 
 
@@ -145,7 +134,7 @@ def test_every_writer_keeps_a_list_a_workflow_still_holds(tmp_path: Path, monkey
     workflow = {**_workflow(), "groups": copy.deepcopy(listed)}
 
     assert json.loads(export_workflow(workflow, "json"))["groups"] == listed
-    assert RESTORE["snakemake"](export_workflow(workflow, "snakemake"))["groups"] == listed
+    assert RESTORE["snakemake"](_main_file(workflow, "snakemake"))["groups"] == listed
     picture = tmp_path / "plot.png"
     picture.write_bytes(_png())
     embed_workflow_in_outputs(workflow, [str(picture)], run_dir=tmp_path)
@@ -165,7 +154,7 @@ def test_writers_leave_the_workflow_they_are_given_as_it_was(tmp_path: Path) -> 
     picture.write_bytes(_png())
 
     export_workflow(workflow, "json")
-    export_workflow(workflow, "snakemake")
+    _main_file(workflow, "snakemake")
     embed_workflow_in_outputs(workflow, [str(picture)], run_dir=tmp_path)
     write_run_crate(tmp_path / "crate", workflow)
 

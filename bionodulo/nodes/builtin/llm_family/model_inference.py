@@ -63,6 +63,7 @@ class ModelInferenceNode(BaseNode):
     """Run an explicit fixture or immutable user-supplied task classifier."""
 
     NODE_ID = "model_inference"
+    ONLINE_SERVICE = "Hugging Face, for a model that is not there yet"
     DISPLAY_NAME = "Model Inference"
     CATEGORY = "ai"
     DESCRIPTION = (

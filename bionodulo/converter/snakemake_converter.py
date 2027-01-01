@@ -1,190 +1,230 @@
-"""
-SnakeMake import/export converter.
-
-Converts BioNodulo workflows to SnakeMake Snakefiles and vice versa.
-"""
+"""Snakemake: a workflow as a Snakefile with one rule for each step, and simple Snakefiles as a draft."""
 
 from __future__ import annotations
 
+import json
 import re
-import shlex
-from pathlib import Path
+from collections.abc import Iterable, Mapping
 from typing import Any
 
-from bionodulo.converter.edge_utils import (
-    executable_edges, executable_nodes, refuse_unsupported_steps, step_name, node_output_path, node_outputs,
-    validate_edge_ports,
+from bionodulo.converter.bundle import (
+    BIONODULO_ENVIRONMENT,
+    RESULTS_IN_THE_FOLDER,
+    environments,
+    guide,
+    needs_bionodulo,
 )
-from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
-from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_option_widgets, with_catalogue_ports
+from bionodulo.converter.node_adapter import canonicalize_foreign_workflow
+from bionodulo.converter.portable import PortablePipeline, PortableStep, portable_pipeline, without_plan
 from bionodulo.converter.roundtrip import restore_workflow_source, stamp_workflow_source
 
+# In envs/, where no file of a person is put.
+_PYTHON_FILE = "envs/bionodulo-python.txt"
 
-_SUPPORTED_TYPES = frozenset({"fastqc", "multiqc"})
+_INSTALL = """\
+Snakemake 9 or newer and conda, on Linux, on macOS, or on Windows inside WSL:
+
+```
+conda create -n snakemake -c conda-forge -c bioconda snakemake conda
+conda activate snakemake
+```
+
+Snakemake installs the tools of the steps itself, from the files in `envs/`."""
+
+_START = """\
+```
+snakemake --sdm conda --cores 4
+```
+
+`--cores` says how many processor cores it may use at a time. With `-n` behind it Snakemake only shows what it would do."""
 
 
-def export_to_snakemake(
-    workflow: dict[str, Any],
-    output_path: str | Path | None = None,
-    env_dir: str = "envs",
-    catalogue: dict[str, Any] | None = None,
-) -> str:
-    """Convert a BioNodulo workflow to a SnakeMake Snakefile.
+def export_to_snakemake(workflow: dict[str, Any], registry: Any) -> dict[str, str]:
+    """The files of *workflow* as a Snakemake pipeline, the Snakefile first.
 
-    Args:
-        workflow: BioNodulo workflow dict with ``nodes`` and ``edges``.
-        output_path: If given, write the Snakefile to this path.
-        env_dir: Directory for conda environment YAML files.
-        catalogue: The node catalogue (``NodeRegistry.object_info()``): a node
-            that carries no ports of its own (a template, an imported or saved
-            workflow) is converted with the ports of its type.
-
-    Returns:
-        The Snakefile content as a string.
+    Raises ``ValueError`` with a sentence for the person for a workflow that BioNodulo cannot run either.
     """
-    nodes = executable_nodes(with_catalogue_ports(workflow, catalogue or {}))
-    refuse_unsupported_steps(nodes, _SUPPORTED_TYPES, "Snakemake", "FastQC and MultiQC steps")
-    edges = executable_edges(workflow, nodes)
-    validate_edge_ports(nodes, edges)
+    pipeline = portable_pipeline(workflow, registry)
+    tools = environments(pipeline)
+    return {
+        "Snakefile": _mark_in_lines(
+            stamp_workflow_source(_snakefile(pipeline, tools.tools), without_plan(pipeline.workflow), "#")
+        ),
+        "README.md": guide(
+            pipeline, format_name="Snakemake", install=_INSTALL, start=_START, results=RESULTS_IN_THE_FOLDER,
+            log="Look for it in `logs/<step>.log` then.",
+            again="Snakemake repeats them, and every other step that fails, with `--retries 2` behind the command.",
+            about=list(_about(pipeline)),
+        ),
+        "workflow.json": json.dumps(pipeline.workflow, indent=1) + "\n",
+        **tools.files,
+        **pipeline.support,
+    }
 
-    incoming: dict[str, list[dict[str, Any]]] = {nid: [] for nid in nodes}
-    outgoing: dict[str, list[dict[str, Any]]] = {nid: [] for nid in nodes}
-    for edge in edges:
-        src = edge_source(edge)
-        tgt = edge_target(edge)
-        if src in nodes and tgt in nodes:
-            required_input = "reads" if nodes[tgt].get("type") == "fastqc" else "reports"
-            if edge_target_port(edge) != required_input:
-                raise ValueError(
-                    f"Snakemake export cannot bind the link into '{step_name(nodes[tgt])}' through "
-                    f"{edge_target_port(edge)!r}: it takes a link into {required_input!r} only"
-                )
-            if (nodes[tgt].get("type") != "multiqc" or
-                    nodes[src].get("type") != "fastqc" or edge_source_port(edge) != "report_dir"):
-                raise ValueError(
-                    f"Snakemake export cannot carry the link from '{step_name(nodes[src])}' to "
-                    f"'{step_name(nodes[tgt])}': it supports only a FastQC report folder into the reports of MultiQC"
-                )
-            incoming[tgt].append(edge)
-            outgoing[src].append(edge)
 
-    rule_names = [_sanitize_rule_name(node_id) for node_id in nodes]
-    if len(set(rule_names)) != len(rule_names):
-        raise ValueError("Snakemake export has colliding rule names after sanitization")
-    for node_id, node in nodes.items():
-        ports = set(node_outputs(node))
-        required_ports = {"report_dir"} if node.get("type") == "fastqc" else {"report", "data_dir"}
-        if ports != required_ports or len(incoming[node_id]) > 1:
-            raise ValueError(
-                f"Snakemake export cannot carry '{step_name(node)}': it needs the standard FastQC or MultiQC "
-                "outputs and at most one link into the step"
-            )
-        supported_widgets = ({"input_path", "threads", "kmers", "nogroup", "extract", "format", "contaminants", "adapters", "limits"} if node.get("type") == "fastqc" else {"input_path", "title", "comment", "filename", "force"})
-        options = node_option_widgets(node, connected_inputs={edge_target_port(e) for e in incoming[node_id]})
-        ignored = set(options) - supported_widgets
-        if ignored:
-            raise ValueError(
-                f"Snakemake export cannot preserve widgets of '{step_name(node)}': {', '.join(sorted(ignored))}. "
-                "Clear them, or export the workflow as JSON"
-            )
-        if node.get("type") == "fastqc" and any(
-            options.get(name) for name in ("contaminants", "adapters", "limits")
-        ):
-            raise ValueError("Snakemake export cannot stage FastQC adapter/contaminant/limits files")
-
-    lines: list[str] = [
-        "# Auto-generated by BioNodulo v2",
-        "# SnakeMake workflow",
-        "",
+def _snakefile(pipeline: PortablePipeline, tools: Mapping[str, str | None]) -> str:
+    rules = _rule_names(pipeline.steps)
+    parts = [_start_of_file(pipeline)]
+    parts.append("rule all:\n    input:\n" + _listed(_text(step.folder) for step in pipeline.steps))
+    # A step without a tool of its own works in BioNodulo's environment; the others have to be told where that is.
+    if any(step.needs_bionodulo and tools[step.id] for step in pipeline.steps):
+        parts.append(_RULE_FOR_THE_PYTHON)
+    parts += [
+        _rule(number, step, rules[step.id], tools[step.id]) for number, step in enumerate(pipeline.steps, 1)
     ]
+    return "\n\n".join(parts)
 
-    target_nodes = [nid for nid, out in outgoing.items() if not out]
-    if target_nodes:
-        all_outputs = []
-        for nid in target_nodes:
-            node = nodes[nid]
-            for port, spec in node_outputs(node).items():
-                all_outputs.append(repr(node_output_path(nid, port, spec)))
-        lines.extend(["rule all:", "    input:"])
-        for out in all_outputs:
-            lines.append("        " + out + ",")
-        lines.append("")
 
-    for node_id, node in nodes.items():
-        node_type = node.get("type", "unknown")
-        meta = node.get("meta", {})
-        widgets = node_option_widgets(node, connected_inputs={edge_target_port(e) for e in incoming[node_id]})
-        rule_name = _sanitize_rule_name(node_id)
-        lines.append("rule " + rule_name + ":")
+def _start_of_file(pipeline: PortablePipeline) -> str:
+    lines = [f"# Exported from BioNodulo: {_comment(pipeline.name)}", "# README.md says what to install, which files to bring and how to start.", ""]
+    if pipeline.secrets:
+        lines += ["import os", ""]
+    lines += [
+        "from snakemake.utils import min_version", "", 'min_version("9.0")', "",
+        "# The commands run as in BioNodulo: in bash without options. By default Snakemake sets -euo pipefail.",
+        'shell.prefix("")', "",
+    ]
+    if needs_bionodulo(pipeline):
+        read = ["workflow.json", *_without_braces(pipeline.support)]
+        lines += ["# What BioNodulo reads for each step that it runs.", "WORKFLOW = [", *(f"    {_text(path)}," for path in read), "]", ""]
+    if pipeline.secrets:
+        lines += [
+            "# Passwords and keys come from the environment (see README.md). This hands them on to other computers, too.",
+            "for name in [", *(f"    {_text(name)}," for name in pipeline.secrets), "]:",
+            "    if name in os.environ:", "", "        envvars:", "            name,", "",
+        ]
+    return "\n".join(lines)
 
-        # Inputs
-        input_paths: list[str] = []
-        for edge in incoming[node_id]:
-            src = edge_source(edge)
-            src_port = edge_source_port(edge)
-            if src in nodes:
-                src_node = nodes[src]
-                src_out = node_outputs(src_node).get(src_port, {})
-                input_paths.append(repr(node_output_path(src, src_port, src_out)))
-        if input_paths:
-            lines.append("    input:")
-            for inp in input_paths:
-                lines.append("        " + inp + ",")
-        else:
-            input_path = widgets.get("input_path")
-            lines.append("    input:")
-            if input_path:
-                lines.append("        " + repr(str(input_path)) + ",")
-            else:
-                lines.append(f'        lambda wildcards: config["{rule_name}_input"],')
 
-        # Outputs
-        output_paths: list[str] = []
-        for port, spec in node_outputs(node).items():
-            output_expression = repr(node_output_path(node_id, port, spec))
-            if port in {"report_dir", "data_dir"}:
-                output_expression = f"directory({output_expression})"
-            output_paths.append(port + "=" + output_expression)
-        if output_paths:
-            lines.append("    output:")
-            for out in output_paths:
-                lines.append("        " + out + ",")
+_RULE_FOR_THE_PYTHON = f"""\
+# BioNodulo is installed once. The steps that also need a tool find its Python through this file.
+rule bionodulo_python:
+    output:
+        "{_PYTHON_FILE}",
+    log:
+        "logs/bionodulo_python.log",
+    params:
+        # The environment lies below this folder: after a move it is another one.
+        folder=workflow.basedir,
+    conda:
+        "{BIONODULO_ENVIRONMENT}"
+    shell:
+        r\"\"\"
+        exec 2> {{log:q}}
+        python="$(command -v "${{{{BIONODULO_PYTHON:-python}}}}")" && "$python" -c "import bionodulo.converter.run_step" && echo "$python" > {{output:q}}
+        \"\"\"
+"""
 
-        # Params
-        if widgets:
-            lines.append("    params:")
-            for k, v in widgets.items():
-                safe_v = repr(v)
-                # Snakemake treats braces in string params as wildcards unless
-                # a callable returns the literal value.
-                if isinstance(v, str):
-                    safe_v = "lambda wildcards: " + safe_v
-                lines.append('        ' + k + '=' + safe_v + ',')
 
-        # Conda env
-        env = meta.get("conda_env") or widgets.get("conda_env")
-        if env:
-            env_file = env_dir + "/" + _sanitize_rule_name(env) + ".yaml"
-            lines.append('    conda:\n        "' + env_file + '"')
+def _rule(number: int, step: PortableStep, name: str, environment: str | None) -> str:
+    reads = [_text(f"results/{before}") for before in step.after] + [_text(path) for path in _without_braces(step.files)]
+    command = ["exec > {log:q} 2>&1"]
+    if step.needs_bionodulo:
+        reads.append("WORKFLOW")
+        command.append("export BIONODULO_MAX_THREADS={threads}")
+        if environment:
+            # Another place of the same BioNodulo is no reason to run a step again.
+            reads.append(f"bionodulo_python=ancient({_text(_PYTHON_FILE)})")
+            command.append('export BIONODULO_PYTHON="$(cat {input.bionodulo_python:q})"')
+    command.append(_braces_doubled(step.command))
+    lines = [f"# {number}. {_comment(step.label)}"]
+    if step.shown:
+        lines.append(f"# BioNodulo runs: {_comment(step.shown)}")
+    lines.append(f"rule {name}:")
+    if reads:
+        lines += ["    input:", _listed(reads).rstrip("\n")]
+    lines += [
+        "    output:", f"        directory({_text(step.folder)}),",
+        "    log:", f'        "logs/{step.id}.log",',
+    ]
+    if environment or step.needs_bionodulo:
+        lines += ["    conda:", f"        {_text(environment or BIONODULO_ENVIRONMENT)}"]
+    lines.append(f"    threads: {step.threads}")
+    if step.gpu:
+        lines += ["    resources:", "        gpu=1,"]
+    lines += ["    shell:", f"        {_shell_text(command)}", ""]
+    return "\n".join(lines)
 
-        threads = meta.get("threads") or widgets.get("threads")
-        if threads:
-            lines.append("    threads: " + str(threads))
 
-        mem = meta.get("memory") or widgets.get("memory")
-        if mem:
-            lines.append("    resources:\n        mem_mb=" + str(mem))
+def _rule_names(steps: Iterable[PortableStep]) -> dict[str, str]:
+    """The name of each step's rule: its id, unless a rule of this file's own or another step has that name."""
+    names: dict[str, str] = {}
+    taken = {"all", "bionodulo_python"} | {step.id for step in steps}
+    for step in steps:
+        name = step.id
+        if name in ("all", "bionodulo_python"):
+            while name in taken:
+                name += "_"
+            taken.add(name)
+        names[step.id] = name
+    return names
 
-        command = _build_shell_command(node_type, widgets, input_paths, output_paths)
-        lines.append("    shell:\n        " + repr(command))
-        lines.append("")
 
-    content = stamp_workflow_source("\n".join(lines), workflow, "#")
-    if output_path:
-        destination = Path(output_path)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(content, encoding="utf-8")
-    return content
+def _about(pipeline: PortablePipeline) -> Iterable[str]:
+    yield "What a step prints is in `logs/<step>.log`."
+    yield (
+        "After a failure or a stop, start again with the same command and `--rerun-incomplete` behind it: the steps that "
+        "are done are not run again. If Snakemake says that the folder is locked, because it was killed or the computer went "
+        "off, run `snakemake --unlock` first."
+    )
+    yield (
+        "Without `--sdm conda` the steps use the tools you installed yourself"
+        + (", and the BioNodulo of the `python` on your PATH or of the one that the environment variable "
+           "`BIONODULO_PYTHON` names" if needs_bionodulo(pipeline) else "")
+        + "."
+    )
+    if any(step.kind == "tool" and step.threads > 1 for step in pipeline.steps):
+        yield "A command that names a number of threads starts as many, also when `--cores` allows fewer."
+    gpu = [step.id for step in pipeline.steps if step.gpu]
+    if gpu:
+        yield f"These steps need a graphics card: {', '.join(gpu)}. With `--resources gpu=1` they run one after another."
+    linux = [step.id for step in pipeline.steps if step.linux_only]
+    if linux:
+        yield f"These steps run on Linux only: {', '.join(linux)}."
+
+
+def _mark_in_lines(content: str) -> str:
+    """*content* with the mark of the round trip, its last line, in short lines: over a long one --lint takes minutes."""
+    source, mark = content[:-1].rsplit("\n", 1)
+    return "\n# ".join([f"{source}\n{mark[:100]}", *(mark[at: at + 100] for at in range(100, len(mark), 100))]) + "\n"
+
+
+def _mark_in_one_line(content: str) -> str:
+    return re.sub(
+        r"^# BIONODULO_ROUNDTRIP_.*(?:\n# [\w+/=]+$)+", lambda mark: mark[0].replace("\n# ", ""),
+        content.replace("\r\n", "\n"), flags=re.MULTILINE,
+    )
+
+
+def _without_braces(paths: Iterable[str]) -> list[str]:
+    """Those of *paths* Snakemake can watch: it takes braces for a wildcard. The command finds the others all the same."""
+    return [path for path in paths if not re.search(r"[{}]", path)]
+
+
+def _listed(entries: Iterable[str]) -> str:
+    return "".join(f"        {entry},\n" for entry in entries)
+
+
+def _text(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _comment(text: str) -> str:
+    """*text* on one line, without signs that no Python file may hold."""
+    return "".join(letter if letter.isprintable() else " " for letter in text)
+
+
+def _braces_doubled(command: str) -> str:
+    return command.replace("{", "{{").replace("}", "}}")
+
+
+def _shell_text(commands: list[str]) -> str:
+    """The Python text of a shell block."""
+    body = "\n".join(commands)
+    if '"""' in body or any(not letter.isprintable() and letter != "\n" for letter in body):
+        return repr(body)
+    inside = "\n".join(f"        {line}" for line in commands)
+    return f'r"""\n{inside}\n        """'
 
 
 def import_from_snakemake(
@@ -192,7 +232,7 @@ def import_from_snakemake(
     workflow_id: str = "imported_snakemake",
 ) -> dict[str, Any]:
     """Parse a SnakeMake Snakefile into a BioNodulo workflow."""
-    original = restore_workflow_source(snakefile_content, "#")
+    original = restore_workflow_source(_mark_in_one_line(snakefile_content), "#")
     if original is not None:
         return original
     _validate_foreign_snakemake(snakefile_content)
@@ -282,100 +322,6 @@ def import_from_snakemake(
     })
 
 
-def _sanitize_rule_name(name: str) -> str:
-    sanitized = re.sub(r"[^a-zA-Z0-9_-]", "_", name)
-    sanitized = re.sub(r"_+", "_", sanitized).strip("_")
-    if sanitized and sanitized[0].isdigit():
-        sanitized = "rule_" + sanitized
-    return sanitized or "unnamed_rule"
-
-
-def _shell_arg(value: Any) -> str:
-    raw = str(value)
-    if raw == "{input:q}":
-        return raw
-    return shlex.quote(raw).replace("{", "{{").replace("}", "}}")
-
-
-def _widget_arg(value: Any) -> str:
-    return shlex.quote(str(value)).replace("{", "{{").replace("}", "}}")
-
-
-def _build_shell_command(
-    node_type: str,
-    widgets: dict[str, Any],
-    inputs: list[str],
-    outputs: list[str],
-) -> str:
-    if node_type == "fastqc" and any(out.startswith("report_dir=") for out in outputs):
-        flags = ["--threads", _widget_arg(widgets.get("threads", 1))]
-        for name in ("nogroup", "extract"):
-            if widgets.get(name):
-                flags.append("--" + name)
-        for name in ("kmers", "format", "contaminants", "adapters", "limits"):
-            if widgets.get(name) not in (None, ""):
-                flags.extend(["--" + name, _widget_arg(widgets[name])])
-        return "mkdir -p {output.report_dir:q} && fastqc " + " ".join(flags) + " --outdir {output.report_dir:q} {input:q}"
-    if node_type == "multiqc" and any(out.startswith("report=") for out in outputs):
-        stem = str(widgets.get("filename") or "multiqc_report").removesuffix(".html")
-        if not stem or "/" in stem or "\\" in stem or stem in {".", ".."}:
-            raise ValueError("MultiQC export requires a filename basename")
-        force = widgets.get("force", False)
-        if not isinstance(force, bool):
-            raise ValueError("MultiQC force option must be a boolean")
-        flags = ["--filename", _widget_arg(stem)]
-        if force:
-            flags.append("--force")
-        for name in ("title", "comment"):
-            if widgets.get(name):
-                flags.extend(["--" + name, _widget_arg(widgets[name])])
-        return (
-            'multiqc_tmp=$(mktemp -d) && trap \'rm -rf "$multiqc_tmp"\' EXIT && '
-            'multiqc {input:q} --outdir "$multiqc_tmp" ' + " ".join(flags)
-            + ' && mkdir -p $(dirname {output.report:q}) $(dirname {output.data_dir:q})'
-            + ' && mv "$multiqc_tmp"/' + _widget_arg(stem + '.html') + ' {output.report:q}'
-            + ' && mv "$multiqc_tmp"/' + _widget_arg(stem + '_data') + ' {output.data_dir:q}'
-        )
-    output_dict = {}
-    for out in outputs:
-        if "=" in out:
-            k, v = out.split("=", 1)
-            output_dict[k.strip()] = v.strip().strip('"').strip("'")
-    in_file = "{input:q}"
-    out_file = list(output_dict.values())[0] if output_dict else "{output}"
-    q_in = _shell_arg(in_file)
-    q_out = _shell_arg(out_file)
-    q_index = _shell_arg(widgets.get("index", "index"))
-    q_ref = _shell_arg(widgets.get("ref", "ref.fa"))
-    q_genome_dir = _shell_arg(widgets.get("genome_dir", "./"))
-    q_annotation = _shell_arg(widgets.get("annotation", "anno.gtf"))
-    q_db = _shell_arg(widgets.get("db", "db"))
-
-    templates: dict[str, str] = {
-        "fastqc": f"mkdir -p $(dirname {q_out}) && fastqc -o $(dirname {q_out}) {q_in} && mv $(dirname {q_out})/*_fastqc.{('zip' if out_file.endswith('.zip') else 'html')} {q_out}",
-        "multiqc": f"mkdir -p $(dirname {q_out}) && multiqc_tmp=$(mktemp -d) && trap 'rm -rf \"$multiqc_tmp\"' EXIT && cp {q_in} \"$multiqc_tmp/input_fastqc.zip\" && multiqc \"$multiqc_tmp\" -o $(dirname {q_out}) && mv $(dirname {q_out})/multiqc_report.html {q_out}",
-        "fastp": f"fastp -i {q_in} -o {q_out}",
-        "trimmomatic": f"trimmomatic PE {q_in} {q_out}",
-        "bowtie2": f"bowtie2 -x {q_index} -U {q_in} -S {q_out}",
-        "bwa": f"bwa mem {q_index} {q_in} > {q_out}",
-        "samtools_sort": f"samtools sort {q_in} -o {q_out}",
-        "samtools_index": f"samtools index {q_in}",
-        "bcftools": f"bcftools mpileup -f {q_ref} {q_in} | bcftools call -mv -o {q_out}",
-        "spades": f"spades.py -1 {q_in} -o {q_out}",
-        "prokka": f"prokka --outdir {q_out} {q_in}",
-        "star": f"STAR --genomeDir {q_genome_dir} --readFilesIn {q_in} --outFileNamePrefix {q_out}",
-        "hisat2": f"hisat2 -x {q_index} -U {q_in} -S {q_out}",
-        "salmon": f"salmon quant -i {q_index} -l A -r {q_in} -o {q_out}",
-        "featurecounts": f"featureCounts -a {q_annotation} -o {q_out} {q_in}",
-        "kraken2": f"kraken2 --db {q_db} {q_in} --output {q_out}",
-        "iqtree": f"iqtree -s {q_in} -pre {q_out}",
-    }
-
-    if node_type not in templates:
-        raise ValueError(f"Cannot export unsupported node type '{node_type}' to SnakeMake")
-    return templates[node_type]
-
-
 def _parse_rules(content: str) -> list[dict[str, Any]]:
     """Parse Snakefile content into a list of rule dicts."""
     rules: list[dict[str, Any]] = []
@@ -440,21 +386,3 @@ def _validate_foreign_snakemake(content: str) -> None:
             section = directive
         elif not in_rule or not section or "lambda " in stripped or "wildcards" in stripped:
             raise ValueError(f"Unsupported Snakemake rule expression: {stripped[:60]}")
-
-
-def _snakemake_rule_to_node_type(rule_name: str, shell: str) -> str:
-    mapping = {
-        "fastqc": "fastqc", "multiqc": "multiqc", "fastp": "fastp",
-        "trimmomatic": "trimmomatic", "bowtie2": "bowtie2", "bwa": "bwa_mem",
-        "samtools_sort": "samtools_sort", "samtools_index": "samtools_index",
-        "bcftools": "bcftools_mpileup", "spades": "spades", "prokka": "prokka",
-        "star": "star_align", "hisat2": "hisat2", "salmon": "salmon_quant",
-        "featurecounts": "featurecounts", "kraken2": "kraken2", "iqtree": "iqtree",
-    }
-    for key, val in mapping.items():
-        if key in rule_name.lower():
-            return val
-    for key, val in mapping.items():
-        if key in shell.lower():
-            return val
-    return "generic_command"

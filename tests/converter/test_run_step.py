@@ -267,7 +267,7 @@ def test_steps_by_themselves_leave_what_the_whole_run_leaves(made: Any, tmp_path
     kinds = {step.node_id: step.kind for step in pipeline.steps}
     if made is _files_and_values:
         assert {node_id for node_id, kind in kinds.items() if kind == "tool"} == {
-            "make-1", "make 2", "join", "loud", "bash", "typed"
+            "make-1", "make 2", "join", "loud", "bash", "typed", "reads"
         }
     if made is _nested:
         assert "off" not in kinds and "passes" not in kinds
@@ -275,8 +275,19 @@ def test_steps_by_themselves_leave_what_the_whole_run_leaves(made: Any, tmp_path
         assert kinds["behind-passes"] == "tool"
     if made is _what_people_write:
         assert {node_id: kinds[node_id] for node_id in ("top", "signs", "sees", "moves")} == {
-            "top": "tool", "signs": "tool", "sees": "engine", "moves": "engine"
+            "top": "tool", "signs": "tool", "sees": "engine", "moves": "tool"
         }
+
+
+def test_a_step_leaves_the_code_of_the_person_as_it_is(tmp_path: Path) -> None:
+    pipeline = portable_pipeline(_workflow([_node("p", "xp_packed")]), registry_with(tmp_path / "own steps"))
+    folder = tmp_path / "pipeline"
+    pipeline_runs._lay_out({**pipeline.support, "workflow.json": json.dumps(pipeline.workflow)}, folder)
+    # An empty variable is none: byte code is written, as on the computer of a person.
+    done = in_shell(pipeline.steps[0].command, folder, PYTHONDONTWRITEBYTECODE="")
+    assert done.returncode == 0, done.stderr
+    left = {path.relative_to(folder).as_posix() for path in (folder / "custom_nodes").rglob("*") if path.is_file()}
+    assert left == set(pipeline.support)
 
 
 def test_two_files_of_a_like_name_stay_two(tmp_path: Path) -> None:

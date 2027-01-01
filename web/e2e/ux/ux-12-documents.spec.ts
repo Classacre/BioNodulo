@@ -335,9 +335,9 @@ test.describe('the export dialog', () => {
     await expect(dialog.locator('.modal-footer .btn-primary')).toHaveText('Download .json');
     await look(page, PKG, '5-export-json');
 
-    for (const [name, extension] of [['Snakemake', '.smk'], ['Nextflow', '.nf'], ['CWL', '.cwl-bundle.json'], ['Galaxy', '.ga']]) {
+    for (const name of ['Snakemake', 'Nextflow', 'CWL', 'Galaxy']) {
       await formats.getByRole('tab', { name }).click();
-      await expect(dialog.locator('.modal-footer .btn-primary')).toHaveText(`Download ${extension}`);
+      await expect(dialog.locator('.modal-footer .btn-primary')).toHaveText('Download .zip');
       await expect(dialog.locator('.modal-footer .btn-primary')).toBeEnabled();
     }
   });

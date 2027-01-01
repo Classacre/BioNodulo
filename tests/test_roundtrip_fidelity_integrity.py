@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from scripts.roundtrip_fidelity import evaluate_template, score_roundtrip
+from scripts.roundtrip_fidelity import TEMPLATES_DIR, evaluate_template, score_roundtrip
 
 
 def test_unsupported_computational_nodes_are_failures_for_every_target(tmp_path):
@@ -12,8 +12,16 @@ def test_unsupported_computational_nodes_are_failures_for_every_target(tmp_path)
     result = evaluate_template(path)
     assert len(result["targets"]) == 4
     for entry in result["targets"].values():
-        assert "unsupported node type" in entry["error"]
+        assert "These steps are not installed here: unsupported_phd_tool" in entry["error"]
         assert entry["f_target"] == 0
+
+
+def test_a_shipped_template_comes_back_whole_from_every_target():
+    """With its notes: they are in the files as the steps are."""
+    result = evaluate_template(TEMPLATES_DIR / "metabolomics_lcms_pipeline.json")
+    for target, entry in result["targets"].items():
+        assert entry.get("f_target") == 1, (target, entry)
+        assert entry["idempotent"] and entry["ledger"]["nodes"]["roundtripped"] == result["node_count"]
 
 
 def test_rewired_edges_lose_topology_even_when_edge_count_is_equal():

@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.command_node import only_runs_its_command
+
 from .adapter import RSeQCCommandNode
 
 
@@ -118,6 +120,7 @@ class RSeQCInsertionProfileNode(RSeQCCommandNode):
             "insertion_profile_plots": plots,
         }
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         """Return the variable physical plot set through one fixed list port."""
 

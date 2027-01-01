@@ -156,7 +156,7 @@ describe('ImportModal i18n', () => {
     expect(screen.getByPlaceholderText(/proceso alinear/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'CWL' }));
-    expect(screen.getByPlaceholderText(/paquete JSON CWL/)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/workflow\.cwl de una exportación/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Galaxy (.ga)' }));
     expect(screen.getByPlaceholderText(/"a_galaxy_workflow": "true"/)).toBeInTheDocument();

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.nodes.builtin._choice_names import WHICH_GENETIC_CODE
+from bionodulo.nodes.command_node import only_runs_its_command
 from .adapter import (
     AnnotationCommandNode,
     path_value,
@@ -255,6 +256,7 @@ class SnpEffNode(AnnotationCommandNode):
             ]
         return notes
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         context = kwargs.get("context")
         if context is not None and self.VALIDATE_INPUTS(kwargs) is True:

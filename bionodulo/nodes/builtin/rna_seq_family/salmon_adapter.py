@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.in_shell import left_out_in_a_shell
 
 
 def _path_list(value: Any, name: str) -> list[str]:
@@ -84,6 +85,7 @@ def _validate_directory(value: Any, name: str) -> bool | str:
     return True
 
 
+@left_out_in_a_shell(True)
 def _validate_salmon_index(value: Any) -> bool | str:
     try:
         index = Path(os.fsdecode(os.fspath(value)))
@@ -519,12 +521,12 @@ class SalmonQuantNode(_SalmonCommandNode):
             command.append("--seqBias")
         return command
 
-    async def run(self, **kwargs: Any) -> Any:
-        result = await super().run(**kwargs)
-        quant_dir = Path(result[1])
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        quant_dir = outputs[1]
         missing: list[str] = []
         empty: list[str] = []
-        for relative_path in self.REQUIRED_QUANT_FILES:
+        for relative_path in cls.REQUIRED_QUANT_FILES:
             path = quant_dir / relative_path
             if not path.is_file():
                 missing.append(relative_path)
@@ -537,4 +539,3 @@ class SalmonQuantNode(_SalmonCommandNode):
             if empty:
                 details.append(f"empty: {', '.join(empty)}")
             raise RuntimeError(f"Salmon quant output is incomplete ({'; '.join(details)})")
-        return result

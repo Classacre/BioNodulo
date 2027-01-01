@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from bionodulo.converter.edge_utils import executable_edges, executable_nodes
+from bionodulo.converter.portable import portable_pipeline
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue, RunRequest
 from bionodulo.manager.resolver import resolve_workflow_async
@@ -130,11 +130,10 @@ async def test_run_with_group_frame_completes(registry: NodeRegistry, tmp_path: 
     assert set(result["metadata"]["nodes"]) == {"s", "d"}
 
 
-def test_queue_plan_and_exporters_skip_group() -> None:
+def test_queue_plan_and_exporters_skip_group(registry: NodeRegistry) -> None:
     workflow = _with(GROUP)
     workflow["edges"][0]["id"] = "e1"
 
     assert RunQueue._execution_plan_for_request(RunRequest(run_id="r", workflow=workflow)) == ["s", "d"]
-    nodes = executable_nodes(workflow)
-    assert set(nodes) == {"s", "d"}
-    assert len(executable_edges(workflow, nodes)) == 1
+    steps = portable_pipeline(workflow, registry).steps
+    assert [(step.node_id, step.after) for step in steps] == [("s", ()), ("d", ("s",))]

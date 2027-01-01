@@ -179,6 +179,7 @@ class KEGGPathwayNode(BaseNode):
     """Query documented KEGG REST text endpoints without undeclared image artifacts."""
 
     NODE_ID = "kegg_pathway"
+    ONLINE_SERVICE = "KEGG"
     DISPLAY_NAME = "KEGG Pathway"
     CATEGORY = "api"
     DESCRIPTION = "Query KEGG REST pathway, gene, and compound text endpoints."

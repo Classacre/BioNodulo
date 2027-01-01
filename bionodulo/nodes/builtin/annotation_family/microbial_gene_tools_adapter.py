@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.core.paths import label_refusal
 from bionodulo.nodes.builtin._choice_names import WHICH_GENETIC_CODE, genetic_codes
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
-from bionodulo.nodes.command_node import NodeConfigError
+from bionodulo.nodes.command_node import NodeConfigError, only_runs_its_command
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
 
@@ -409,6 +409,7 @@ class EukRepNode(CommandNode):
         }
         return {names[path.name]: path for path in planned_paths}
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         result = await super().run(**kwargs)
         if not isinstance(result, tuple):

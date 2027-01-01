@@ -127,6 +127,7 @@ class UCSCGenomeBrowserNode(BaseNode):
     """Fetch sequence and annotation data from the UCSC Genome Browser API."""
 
     NODE_ID = "ucsc_genome_browser"
+    ONLINE_SERVICE = "UCSC"
     DISPLAY_NAME = "UCSC Genome Browser"
     CATEGORY = "api"
     DESCRIPTION = (

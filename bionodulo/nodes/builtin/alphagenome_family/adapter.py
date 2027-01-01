@@ -12,6 +12,7 @@ class AlphaGenomeIntervalPredictorNode(CommandNode):
     """Predict regulatory tracks for genomic intervals with AlphaGenome."""
 
     LEGACY_NODE_ID = "alphagenome_interval_predictor"
+    ONLINE_SERVICE = "AlphaGenome"
     DISPLAY_NAME = "AlphaGenome Interval Predictor"
     REQUIRED_CONDA_PACKAGES = ["alphagenome", "cyvcf2", "pandas"]
     CATEGORY = "ai"
@@ -226,6 +227,7 @@ class AlphaGenomeISMScannerNode(CommandNode):
     """Perform in-silico saturation mutagenesis with AlphaGenome."""
 
     LEGACY_NODE_ID = "alphagenome_ism_scanner"
+    ONLINE_SERVICE = "AlphaGenome"
     DISPLAY_NAME = "AlphaGenome ISM Scanner"
     REQUIRED_CONDA_PACKAGES = ["alphagenome", "cyvcf2", "pandas"]
     CATEGORY = "ai"
@@ -457,6 +459,7 @@ class AlphaGenomeSequencePredictorNode(CommandNode):
     """Predict regulatory tracks from raw DNA sequences with AlphaGenome."""
 
     LEGACY_NODE_ID = "alphagenome_sequence_predictor"
+    ONLINE_SERVICE = "AlphaGenome"
     DISPLAY_NAME = "AlphaGenome Sequence Predictor"
     REQUIRED_CONDA_PACKAGES = ["alphagenome", "cyvcf2", "pandas"]
     CATEGORY = "ai"
@@ -668,6 +671,7 @@ class AlphaGenomeVariantEffectNode(CommandNode):
     """Annotate VCF variants with AlphaGenome variant-effect scores."""
 
     LEGACY_NODE_ID = "alphagenome_variant_effect"
+    ONLINE_SERVICE = "AlphaGenome"
     DISPLAY_NAME = "AlphaGenome Variant Effect"
     REQUIRED_CONDA_PACKAGES = ["alphagenome", "cyvcf2", "pandas"]
     CATEGORY = "ai"
@@ -866,6 +870,7 @@ class AlphaGenomeVariantScorerNode(CommandNode):
     """Score variants with AlphaGenome gene-level quantile-normalized scores."""
 
     LEGACY_NODE_ID = "alphagenome_variant_scorer"
+    ONLINE_SERVICE = "AlphaGenome"
     DISPLAY_NAME = "AlphaGenome Variant Scorer"
     REQUIRED_CONDA_PACKAGES = ["alphagenome", "cyvcf2", "pandas"]
     CATEGORY = "ai"

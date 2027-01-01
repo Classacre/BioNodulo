@@ -7,7 +7,7 @@ The index of the guides in this repository. How to use BioNodulo is described at
 ## Workflows and steps
 
 - [Workflow templates](templates.md)
-- [Workflow portability](workflow-portability.md): what an import or export keeps
+- [Workflow portability](workflow-portability.md): what an exported pipeline holds, how to start it, and the way back
 - [Tool Atlas](tool-atlas.md): the shipped steps and their connections
 - [Custom steps](custom-nodes.md): a step of your own
 - [Writing a step](node-authoring.md) that ships with BioNodulo

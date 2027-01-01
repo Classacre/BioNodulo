@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from os import access
@@ -15,12 +16,13 @@ from typing import Any
 import pytest
 
 from bionodulo.converter import portable
-from bionodulo.converter.portable import PortableError, portable_pipeline, step_ids, without_plan
+from bionodulo.converter.portable import PortableError, names_beside, portable_pipeline, step_ids, without_plan
 from bionodulo.converter.rendering import rendering, shell_line
 from bionodulo.nodes.base import BaseNode
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, only_runs_its_command
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.control_flow import control_bodies
+from bionodulo.workflow.export import PIPELINE_FORMATS, export_pipeline
 from bionodulo.workflow.graph import edge_source, edge_target, listed_edges
 from bionodulo.workflow.ui_nodes import is_ui_only, node_flag
 from tests.support.builtin_registry import shared_builtin_registry
@@ -163,6 +165,16 @@ def test_every_id_becomes_a_name_of_its_own() -> None:
         ("with space/it's #1.fq", "data/it_s_1.fq"),
         ("uploads/team_1/9f8e7d6c__reads.fq", "data/reads.fq"),
         ("-rf/x.fq", "data/x.fq"),
+        (r"\\?\C:\Users\me\reads.fq", "data/reads.fq"),
+        (r"\\?\UNC\server\share\reads.fq", "data/reads.fq"),
+        # An input step takes each sign for a part of the name.
+        ("data/o'brien $HOME {x}.txt", "data/o_brien_HOME_x_.txt"),
+        ("data/a?b*.txt", "data/a_b_.txt"),
+        # Names that a format has for a file of its own.
+        ("Snakefile", "data/Snakefile"),
+        ("tools/x.fq", "data/x.fq"),
+        ("Logs/x.fq", "data/x.fq"),
+        (".snakemake/x.fq", "data/x.fq"),
     ],
 )
 def test_a_file_of_the_person_gets_a_relative_place(given: str, path: str) -> None:
@@ -171,6 +183,107 @@ def test_a_file_of_the_person_gets_a_relative_place(given: str, path: str) -> No
     assert pipeline.workflow["nodes"][0]["params"]["file"] == path
     assert _step(pipeline, "in").files == (path,)
     assert not _PLACE_OF_A_COMPUTER.search(json.dumps([pipeline.workflow, vars(pipeline.files[0]), pipeline.notes]))
+
+
+def test_an_input_step_with_an_open_parameter_brings_no_file() -> None:
+    pipeline = _export([{"id": "in", "type": "input_file", "params": {"file": "data/{{ sample }}.fq"}}])
+    assert pipeline.files == () and any("holds `data/{{ sample }}.fq`" in note for note in pipeline.notes)
+
+
+@pytest.mark.parametrize("fmt", PIPELINE_FORMATS)
+def test_a_file_of_the_person_never_has_the_name_of_one_the_format_writes(fmt: str) -> None:
+    nodes = [{"id": "in", "type": "input_file", "params": {"file": "data/a.bam"}},
+             {"id": "sort", "type": "samtools_sort", "params": {"bam": "data/b.bam"}}]
+    written = {name.split("/")[0] for name in export_pipeline({"nodes": nodes, "edges": []}, fmt, shared_builtin_registry())}
+    assert "workflow.json" in written
+    for name in written:
+        nodes[0]["params"]["file"] = name
+        assert _step(_export(nodes), "in").files == (f"data/{name}",)
+
+
+def test_a_step_says_what_it_looks_for_beside_its_files() -> None:
+    params = {"bam": "data/a.bam", "reference": "ref/g.fa"}
+    pipeline = _export([{"id": "call", "type": "clair3", "params": params}, {"id": "view", "type": "samtools_view", "params": {"alignment": "data/a.bam"}}])
+    call = _step(pipeline, "call")
+    assert call.beside == {"data/a.bam": (".bai", "^.bai", ".csi", ".crai"), "ref/g.fa": (".fai", ".gzi")}
+    assert names_beside("data/a.bam", call.beside["data/a.bam"])[:2] == ["data/a.bam.bai", "data/a.bai"]
+    assert any("`data/a.bam.bai`, `data/a.bai`" in note for note in pipeline.notes)
+    assert _step(pipeline, "view").beside == {}
+
+
+def test_a_link_may_bring_any_file_of_the_step() -> None:
+    pipeline = _export(
+        [{"id": "each", "type": "foreach", "params": {"items": ["data/a.bam", "data/b.bam"]}},
+         {"id": "call", "type": "sniffles2", "params": {"reference": "data/c.fa"}}],
+        ("each", "iteration", "call", "bam"), ("call", "sv_vcf", "each", "body_result"),
+    )
+    assert pipeline.steps[0].files == ("data/c.fa",) and ".bai" in pipeline.steps[0].beside["data/c.fa"]
+
+
+# -- a typed value and a link into the same setting --------------------------
+
+
+def _typed_and_linked(source: dict[str, Any], output: str, **extra: Any) -> Any:
+    """A tool whose file is typed, and linked to *output* of *source* too."""
+    return _export(
+        [{"id": "up", **source}, {"id": "t", "type": "portable_tool", "params": {"file": "refs/v1/old.txt"}, **extra}],
+        ("up", output, "t", "file"), registry=_registry(_Tool, _Python_out, *map(shared_builtin_registry().get, ("input_file", "gate"))),
+    )
+
+
+@pytest.mark.parametrize("source, output", [
+    ({"type": "input_file", "params": {"file": "in/a.txt"}}, "file"),
+    ({"type": "portable_tool", "params": {"file": "in/a.txt"}}, "out"),
+    ({"type": "gate", "params": {"condition_mode": "always_pass"}}, "output"),
+    ({"type": "portable_tool", "params": {"file": "in/a.txt"}, "ui": {"muted": True}}, "out"),
+])
+def test_a_file_that_a_link_replaces_is_asked_of_nobody(source: dict[str, Any], output: str) -> None:
+    pipeline = _typed_and_linked(source, output)
+    assert "refs/v1/old.txt" not in {entry.path for entry in pipeline.files} | set(_step(pipeline, "t").files)
+    assert not any("old.txt" in note for note in pipeline.notes)
+    # The workflow itself keeps what was typed.
+    assert pipeline.workflow["nodes"][1]["params"]["file"] == "refs/v1/old.txt"
+
+
+@pytest.mark.parametrize("source, output", [
+    ({"type": "portable_out", "params": {}}, "out"),
+    ({"type": "portable_tool", "params": {"file": "in/a.txt"}, "continue_on_fail": True}, "out"),
+    ({"type": "portable_tool", "params": {"file": "in/a.txt"}, "ui": {"bypassed": True}}, "out"),
+])
+def test_a_typed_file_is_brought_where_the_link_may_hand_on_nothing(source: dict[str, Any], output: str) -> None:
+    pipeline = _typed_and_linked(source, output)
+    assert "refs/v1/old.txt" in _step(pipeline, "t").files
+
+
+def test_a_link_inside_a_subgraph_replaces_what_is_typed_there() -> None:
+    inner = {
+        "nodes": [{"id": "up", "type": "input_file", "params": {"file": "in/a.txt"}},
+                  {"id": "t", "type": "samtools_flagstat", "params": {"bam": "refs/old.bam"}}],
+        "edges": [{"id": "e", "from": {"node": "up", "output": "file"}, "to": {"node": "t", "input": "bam"}}],
+    }
+    pipeline = _export([{"id": "sub", "type": "subgraph", "params": {"workflow": inner, "input_ports": [], "output_ports": []}}])
+    assert pipeline.steps[0].files == ("in/a.txt",) and len(pipeline.files) == 1
+
+
+def test_a_database_named_by_what_its_files_begin_with_brings_their_folder() -> None:
+    def step(database: str) -> tuple[Any, Any]:
+        pipeline = _export([{"id": "map", "type": "magicblast", "params": {"database": database}}])
+        assert [(entry.path, entry.kind) for entry in pipeline.files] == [(_step(pipeline, "map").files[0], "folder")]
+        assert not any("perhaps the name of a file" in note and "database" in note for note in pipeline.notes)
+        return _step(pipeline, "map").files, pipeline.workflow["nodes"][0]["params"]["database"]
+
+    assert step("db/nt") == (("db",), "db/nt")
+    # The engine finds no file of that name, so only a path in full leads there.
+    assert step("/home/me/db/nt") == (("data/db",), "__PIPELINE_FOLDER__/data/db/nt")
+
+
+def test_nobody_says_of_the_beginning_of_names_that_it_is_a_file() -> None:
+    def kind(database: str) -> str:
+        nodes = [{"id": "c", "type": "centrifuge", "params": {"db": database, "unpaired_reads": "data/r.fastq"}}]
+        return _step(_export(nodes), "c").kind
+
+    # Centrifuge asks whether it is a folder. In data/index/p lie p.1.cf and its like.
+    assert kind("data/index/p") == "engine"
 
 
 def test_an_index_that_the_workflow_names_goes_along() -> None:
@@ -238,7 +351,7 @@ def test_what_may_be_a_file_is_named_in_a_note(kind: str, text: str) -> None:
     pipeline = _export([{"id": "t", "type": "portable_doubtful", "params": {"file": text}}], registry=_registry(node_class))
     assert pipeline.files == () and _step(pipeline, "t").kind == "engine"
     assert pipeline.workflow["nodes"][0]["params"]["file"] == text
-    assert any(f"holds '{text}'" in note for note in pipeline.notes)
+    assert any(f"holds `{text}`" in note for note in pipeline.notes)
 
 
 def test_a_file_without_a_folder_stays_a_path_for_the_engine() -> None:
@@ -269,7 +382,7 @@ def test_a_text_that_may_name_a_place_is_told_of() -> None:
     def notes(text: str) -> list[str]:
         pipeline = _export([{"id": "t", "type": "string_operations", "params": {"operation": "uppercase", "string": text}}])
         assert pipeline.workflow["nodes"][0]["params"]["string"] == text
-        return [note for note in pipeline.notes if note.startswith("The setting string of step t")]
+        return [note for note in pipeline.notes if note.startswith("The setting `string` of step `t`")]
 
     assert "may name a place of the computer" in notes("sort /mnt/disk/run/reads.tsv")[0]
     assert "perhaps the name of a file" in notes("config/run.yaml")[0]
@@ -291,7 +404,7 @@ def test_a_path_in_a_parameter_a_script_or_a_note_does_not_stay(monkeypatch: pyt
         [
             {"id": "in", "type": "input_file", "params": {"file": "{{ folder }}/reads.fq"}},
             {"id": "text", "type": "string_operations", "params": {
-                "operation": "uppercase", "string": r"cat 'C:\Users\me\my notes.txt' /home/me/b.txt > /dev/null",
+                "operation": "uppercase", "string": r"cat 'C:\Users\me\my notes.txt' \\?\C:\Users\me\b.txt > /dev/null",
             }},
             {"id": "n", "type": "note", "params": {"text": r"See D:\work\plan.docx"}},
         ],
@@ -383,6 +496,40 @@ def test_nobody_is_asked_for_a_password_that_no_step_reads() -> None:
     assert pipeline.secrets == () and "made-up-value" not in json.dumps([pipeline.workflow, pipeline.notes])
 
 
+@pytest.mark.parametrize("carrier, port", [
+    ({"type": "string_primitive", "params": {"value": "{{ api_token }}"}}, "value"),
+    ({"type": "string_primitive", "params": {"value": "password=made-up-value-7"}}, "value"),
+    ({"type": "merge", "params": {"input_1": "{{ api_token }}", "num_inputs": 1}}, "merged"),
+    ({"type": "gate", "params": {"value": "{{ api_token }}", "condition_mode": "is_not_empty", "on_fail": "halt"}}, "output"),
+])
+def test_a_credential_that_a_value_step_hands_on_is_filled_in_by_the_engine(carrier: dict[str, Any], port: str) -> None:
+    """A tool step has its outputs from the export, which knows only the mask."""
+    pipeline = _export(
+        [{"id": "s", **carrier},
+         {"id": "h", "type": "http_request", "params": {"url": "https://example.org", "auth_mode": "bearer"}}],
+        ("s", port, "h", "bearer_token"),
+        parameters=[{"name": "api_token", "type": "string", "value": "made-up-value-7"}],
+    )
+    assert {step.kind for step in pipeline.steps} == {"engine"} and pipeline.secrets
+    assert "***" not in json.dumps(pipeline.workflow["portable"]["steps"])
+
+
+@pytest.mark.parametrize("names", [("my-key", "my_key"), ("ключ", "密钥"), ("Key", "key"), ("a b", "a-b")])
+def test_each_stored_key_has_a_variable_of_its_own(names: tuple[str, str]) -> None:
+    def pipeline(order: tuple[str, ...]) -> Any:
+        return _export([
+            {"id": f"h{number}", "type": "http_request", "params": {
+                "url": "https://example.org", "auth_mode": "bearer", "bearer_token": f"credential://{name.replace(' ', '_')}",
+            }} for number, name in enumerate(order)
+        ])
+
+    given = tuple(dict.fromkeys(name.replace(" ", "_") for name in names))
+    stored = pipeline(given).workflow["portable"]["stored_keys"]
+    assert set(stored.values()) == set(given) and len(stored) == 2
+    assert all(re.fullmatch(r"BIONODULO_API_SECRETS__[A-Z0-9_]*[A-Z0-9]", variable) for variable in stored)
+    assert pipeline(given[::-1]).workflow["portable"]["stored_keys"] == stored
+
+
 # -- kinds of steps ---------------------------------------------------------
 
 
@@ -392,6 +539,10 @@ class _Python(BaseNode):
 
     async def run(self, **_kwargs: Any) -> tuple[Any, ...]:
         return (None,)
+
+
+class _Python_out(_Python):
+    NODE_ID = "portable_out"
 
 
 class _Tool(CommandNode):
@@ -457,13 +608,65 @@ def _of_the_environment(cls: Any, inputs: dict[str, Any]) -> list[str]:
 
 
 @classmethod  # type: ignore[misc]
-def _if_allowed(cls: Any, inputs: dict[str, Any]) -> list[str]:
-    return ["tool", "--ok" if access(inputs["file"], os.R_OK) else "--unreadable", inputs["file"]]
+def _if_writable(cls: Any, inputs: dict[str, Any]) -> list[str]:
+    return ["tool", "--ok" if access(inputs["file"], os.W_OK) else "--read-only", inputs["file"]]
+
+
+@classmethod  # type: ignore[misc]
+def _by_the_size(cls: Any, inputs: dict[str, Any]) -> list[str]:
+    return ["tool", "--big" if Path(inputs["file"]).stat().st_size > 1000 else "--small", inputs["file"]]
+
+
+@classmethod  # type: ignore[misc]
+def _by_the_age(cls: Any, inputs: dict[str, Any]) -> list[str]:
+    return ["tool", str(Path(inputs["file"]).stat().st_mtime), inputs["file"]]
+
+
+@classmethod  # type: ignore[misc]
+def _by_the_text(cls: Any, inputs: dict[str, Any]) -> list[str]:
+    return ["tool", "--header" if Path(inputs["file"]).read_text().startswith("#") else "--none", inputs["file"]]
+
+
+@classmethod  # type: ignore[misc]
+def _beside_its_input(cls: Any, inputs: dict[str, Any], outputs: list[Path]) -> None:
+    Path(inputs["file"] + ".idx").write_text("made")
+
+
+@classmethod  # type: ignore[misc]
+def _looks_into_its_result(cls: Any, inputs: dict[str, Any], outputs: list[Path]) -> None:
+    if "done" not in outputs[0].read_text():
+        raise RuntimeError("not done")
+
+
+@classmethod  # type: ignore[misc]
+def _lists_its_results(cls: Any, inputs: dict[str, Any], outputs: list[Path]) -> None:
+    if len(list(outputs[0].parent.iterdir())) != 1:
+        raise RuntimeError("too many")
+
+
+@classmethod  # type: ignore[misc]
+def _reads_what_it_staged(cls: Any, inputs: dict[str, Any], outputs: list[Path]) -> None:
+    staged = outputs[0].parent / "in.txt"
+    os.link(inputs["file"], staged)
+    inputs["note"] = staged.read_text()
 
 
 @classmethod  # type: ignore[misc]
 def _if_there(cls: Any, inputs: dict[str, Any]) -> list[str]:
     return ["tool", "--index" if exists(inputs["file"] + ".idx") else "--none", inputs["file"]]
+
+
+@classmethod  # type: ignore[misc]
+def _one_of_two(cls: Any, inputs: dict[str, Any]) -> list[str]:
+    indexed = exists(inputs["file"] + ".bai") or exists(inputs["file"] + ".csi")
+    return ["tool", "--index" if indexed else "--none", inputs["file"]]
+
+
+@classmethod  # type: ignore[misc]
+def _needs_one_of_two(cls: Any, inputs: dict[str, Any], outputs: list[Path]) -> None:
+    there = [exists(inputs["file"] + ending) for ending in (".bai", ".csi")]
+    if not any(there):
+        raise ValueError("no index")
 
 
 @classmethod  # type: ignore[misc]
@@ -499,36 +702,34 @@ def test_a_plain_tool_is_exported_with_its_command() -> None:
 @pytest.mark.parametrize(
     "members",
     [
-        {"PREPARE_EXECUTION": _nothing},
-        {"VERIFY_OUTPUTS": _nothing},
-        {"render_command": _written_down},
-        {"render_command": _depends_on_the_file},
+        {"PREPARE_EXECUTION": _beside_its_input},
+        {"PREPARE_EXECUTION": _reads_what_it_staged},
+        {"VERIFY_OUTPUTS": _looks_into_its_result},
+        {"VERIFY_OUTPUTS": _lists_its_results},
         {"render_command": _own_program},
-        {"render_command": _elsewhere},
         {"WORKING_DIR": "/somewhere"},
         {"ROUTES_FLOW": True},
         {"ENVIRONMENT": {"provisioning": "external_worker_binary", "source": "https://example.org/t.tar.gz"}},
         {"run": lambda self, **_kwargs: {"outputs": {}}},
-        {"render_command": _in_full},
         {"render_command": _of_the_computer},
         {"render_command": _of_the_environment},
-        {"render_command": _if_allowed},
+        {"render_command": _if_writable},
+        {"render_command": _by_the_size},
+        {"render_command": _by_the_age},
+        {"render_command": _by_the_text},
         {"render_command": _if_there},
+        {"render_command": _one_of_two},
+        {"PREPARE_EXECUTION": _needs_one_of_two},
         {"render_command": _what_is_there},
         {"render_command": _asks_a_program},
-        _command("bash", "-c", 'cd "$1" && tool "$2"', "x", "{output}", "{inputs.file}"),
         _command("ln", "-s", "{inputs.file}", "{output}/out.txt"),
-        _command("env", "-C", "{output}", "tool", "{inputs.file}"),
-        _command("make", "-C", "{output}", "SRC={inputs.file}", "all"),
-        _command("python", "-c", "import os, sys; os.chdir(sys.argv[1])", "{output}", "{inputs.file}"),
-        _command("Rscript", "-e", "setwd(commandArgs(TRUE)[1])", "{output}", "{inputs.file}"),
-        _command("tool", "file://{inputs.file}", "-o", "{output}/out.txt"),
         {"PLAN_OUTPUTS": classmethod(lambda cls, inputs, output_dir: [Path(inputs["file"])])},
     ],
-    ids=["prepares", "verifies", "writes a script", "looks at the file", "program of the app", "changes folder",
-         "works elsewhere", "routes", "own binary", "own run", "full path", "cores of the computer", "environment",
-         "may it read", "imported by name", "lists the folder", "asks a program", "cd in a list", "link in a list", "env -C",
-         "make -C", "chdir", "setwd", "file address", "hands on its input"],
+    ids=["writes beside its input", "reads a file it staged", "reads its result", "lists its results", "program of the app",
+         "works elsewhere", "routes", "own binary", "own run", "cores of the computer", "environment", "may it write",
+         "how large", "how old", "what it holds", "another command with an index", "another with one of two",
+         "needs one of two", "lists the folder", "asks a program",
+         "link in a list", "hands on its input"],
 )
 def test_a_step_that_is_more_than_its_command_is_run_by_the_engine(members: dict[str, Any]) -> None:
     other = _variant("other", **members)
@@ -538,8 +739,82 @@ def test_a_step_that_is_more_than_its_command_is_run_by_the_engine(members: dict
     assert step.command.endswith("--step t --results results")
 
 
+@classmethod  # type: ignore[misc]
+def _stages(cls: Any, inputs: dict[str, Any], outputs: list[Path]) -> None:
+    if Path(inputs["file"]).stat().st_size == 0:
+        raise ValueError("empty")
+    staged = outputs[0].parent / "in put" / "a.txt"
+    staged.parent.mkdir()
+    try:
+        os.link(inputs["file"], staged)
+    except OSError:
+        shutil.copy2(inputs["file"], staged)
+    inputs["file"] = str(staged)
+
+
+@classmethod  # type: ignore[misc]
+def _needs_an_index(cls: Any, inputs: dict[str, Any], outputs: list[Path]) -> None:
+    if not Path(inputs["file"] + ".idx").is_file():
+        raise ValueError("no index")
+
+
+@classmethod  # type: ignore[misc]
+def _not_empty(cls: Any, inputs: dict[str, Any], outputs: list[Path]) -> None:
+    if not outputs[0].stat().st_size:
+        raise RuntimeError("empty")
+
+
+@classmethod  # type: ignore[misc]
+def _not_required(cls: Any, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+    return []
+
+
+_MAKE = "mkdir -p results/t/portable_other"
+_RUN = "(cd results/t && tool ../../in/a.txt -o portable_other/out.txt)"
+_MADE = "test -e results/t/portable_other/out.txt"
+
+
+@pytest.mark.parametrize(("members", "lines"), [
+    ({"PREPARE_EXECUTION": _nothing, "VERIFY_OUTPUTS": _nothing}, [_MAKE, _RUN, _MADE]),
+    ({"PREPARE_EXECUTION": _stages}, [
+        "mkdir -p 'results/t/portable_other/in put'",
+        """(for file in in/a.txt; do test -s "$file" || { echo "$file" 'is missing or empty' >&2; exit 1; }; done)""",
+        "{ ln -fL in/a.txt 'results/t/portable_other/in put/a.txt' 2> /dev/null || "
+        "cp -fL in/a.txt 'results/t/portable_other/in put/a.txt'; }",
+        "(cd results/t && tool 'portable_other/in put/a.txt' -o portable_other/out.txt)", _MADE,
+    ]),
+    ({"PREPARE_EXECUTION": _needs_an_index}, [
+        _MAKE, """(for file in in/a.txt.idx; do test -f "$file" || { echo "$file" 'is missing or no file' >&2; exit 1; }; done)""",
+        _RUN, _MADE,
+    ]),
+    ({"VERIFY_OUTPUTS": _not_empty}, [
+        _MAKE, _RUN, _MADE, "(for file in results/t/portable_other/out.txt; do test -s \"$file\" || "
+        "{ echo \"$file\" 'is missing or empty' >&2; exit 1; }; done)",
+    ]),
+    ({"REQUIRED_OUTPUT_PATHS": _not_required}, [_MAKE, _RUN]),
+    ({"render_command": _written_down}, [_MAKE, "printf %s 1 > results/t/portable_other/script.R",
+                                         "(cd results/t && Rscript portable_other/script.R)", _MADE]),
+    ({"render_command": _depends_on_the_file}, [
+        _MAKE, """(for file in in/a.txt; do test -e "$file" || { echo "$file" 'is missing' >&2; exit 1; }; done)""",
+        "(cd results/t && tool --big)", _MADE,
+    ]),
+    ({"render_command": _in_full}, [
+        _MAKE, "here=$PWD", "(cd results/t && docker run -v \"$here\"/results/t/portable_other:/out)", _MADE,
+    ]),
+    (_command("tool", "file://{inputs.file}"), [_MAKE, "here=$PWD", "(cd results/t && tool file://\"$here\"/in/a.txt)", _MADE]),
+    (_command("env", "-C", "{output}", "tool", "{inputs.file}"), [
+        _MAKE, "here=$PWD", "(cd results/t && env -C \"$here\"/results/t/portable_other tool \"$here\"/in/a.txt)", _MADE,
+    ]),
+], ids=["hooks that do nothing", "puts its input elsewhere", "needs an index", "looks at the size", "optional file",
+        "writes a script", "asks for its input", "full path", "file address", "another folder"])
+def test_what_a_shell_can_do_as_well_goes_into_the_command(members: dict[str, Any], lines: list[str]) -> None:
+    other = _variant("other", **members)
+    step = _step(_export([{"id": "t", "type": "portable_other", "params": {"file": "in/a.txt"}}], registry=_registry(other)), "t")
+    assert step.command == " && ".join(lines)
+
+
 @pytest.mark.parametrize("extra", [
-    {"ui": {"validation": {"outputs": {"out": {"min_size_bytes": 1}}}}},
+    {"ui": {"validation": {"outputs": {"out": {"required_fields": "gene"}}}}},
     {"continue_on_fail": True},
     {"params": {}},
 ])
@@ -547,6 +822,60 @@ def test_what_a_person_asks_of_a_step_can_need_the_engine(extra: dict[str, Any])
     node = {"id": "t", "type": "portable_tool", "params": {"file": "in/a.txt"}, **extra}
     step = _step(_export([node], registry=_registry(_Tool)), "t")
     assert step.kind == "engine"
+
+
+def test_a_check_of_the_person_goes_into_the_command() -> None:
+    rule = {"ui": {"validation": {"outputs": {"out": {"min_size_bytes": 1, "expected_format": "text"}}}}}
+    node = {"id": "t", "type": "portable_tool", "params": {"file": "in/a.txt"}, **rule}
+    step = _step(_export([node], registry=_registry(_Tool)), "t")
+    assert step.kind == "tool" and step.command.endswith(
+        """(for file in results/t/portable_tool/out.txt; do test -f "$file" && test -s "$file" || """
+        """{ echo "$file" 'is missing or empty' >&2; exit 1; }; done)"""
+    )
+
+
+def test_a_class_made_from_another_says_anew_what_its_run_does() -> None:
+    class Names(_Tool):
+        NODE_ID = "portable_names"
+
+        @only_runs_its_command
+        async def run(self, **kwargs: Any) -> dict[str, Any]:
+            return {"outputs": {"out": (await super().run(**kwargs))[0]}}
+
+    class More(Names):
+        NODE_ID = "portable_more"
+
+        async def run(self, **kwargs: Any) -> dict[str, Any]:
+            return {"outputs": {"out": Path((await super().run(**kwargs))["outputs"]["out"]).read_text()}}
+
+    registry = _registry(Names, More)
+    kinds = [
+        _step(_export([{"id": "t", "type": name, "params": {"file": "in/a.txt"}}], registry=registry), "t").kind
+        for name in ("portable_names", "portable_more")
+    ]
+    assert kinds == ["tool", "engine"]
+
+
+def test_a_gate_that_stops_the_run_is_a_step_the_tool_behind_it_waits_for() -> None:
+    def steps(**settings: Any) -> Any:
+        return _export(
+            [{"id": "in", "type": "input_file", "params": {"file": "data/a.bam"}},
+             {"id": "gate", "type": "gate", "params": {"condition_mode": "file_exists", **settings}},
+             {"id": "again", "type": "gate", "params": {"condition_mode": "is_not_empty", "on_fail": "halt"}},
+             {"id": "behind", "type": "samtools_flagstat", "params": {}}],
+            ("in", "file", "gate", "value"), ("gate", "output", "again", "value"), ("again", "output", "behind", "bam"),
+            registry=shared_builtin_registry(),
+        )
+
+    halting = steps(on_fail="halt", error_message='no "$(reads)"')
+    assert {step.kind for step in halting.steps} == {"tool"}
+    assert _step(halting, "behind").after == ("in", "again")
+    assert "../../results/in/a.bam" in _step(halting, "behind").command
+    assert _step(halting, "gate").command.endswith(
+        """(for file in results/in/a.bam; do test -e "$file" || { echo "$file" 'is missing: no "$(reads)"' >&2; exit 1; }; done)"""
+    )
+    for other in ({}, {"on_fail": "default"}, {"on_fail": "halt", "condition_mode": "string_contains", "compare_to": "a"}):
+        assert {_step(steps(**other), name).kind for name in ("gate", "behind")} == {"engine"}
 
 
 def test_a_tool_behind_a_gate_or_a_muted_step_is_run_by_the_engine() -> None:
@@ -596,8 +925,9 @@ def test_a_step_whose_name_begins_like_another_looks_into_its_folder() -> None:
     assert kind("classify_db") == kind("db") == "engine"
 
 
-def test_a_shipped_tool_that_needs_a_full_path_is_run_by_the_engine() -> None:
-    assert _step(_export([{"id": "r", "type": "raxml", "params": {"alignment": "data/a.phy"}}]), "r").kind == "engine"
+def test_a_shipped_tool_that_needs_a_full_path_gets_one() -> None:
+    command = _step(_export([{"id": "r", "type": "raxml", "params": {"alignment": "data/a.phy"}}]), "r").command
+    assert ' && here=$PWD && ' in command and ' -w "$here"/results/r/raxml' in command
 
 
 def test_a_program_that_no_package_brings_is_named() -> None:
@@ -605,7 +935,52 @@ def test_a_program_that_no_package_brings_is_named() -> None:
         "library": "data/l.speclib", "fasta": "data/f.fasta", "raw_files": ["data/r.raw"],
     }}])
     assert _step(pipeline, "d").packages == ()
-    assert any(note.startswith("Step d starts diann, which no conda package brings") for note in pipeline.notes)
+    assert any(note.startswith("Step `d` starts `diann`, and no conda package brings it") for note in pipeline.notes)
+
+
+def test_python_is_a_package_and_another_program_is_named_for_what_it_is(tmp_path: Path) -> None:
+    (tmp_path / "own_programs.py").write_text(
+        "from bionodulo.nodes.command_node import CommandNode\n\n\n" + "\n\n".join(
+            f"class {name.title()}(CommandNode):\n    NODE_ID = 'portable_{name}'\n    GIT_URL = 'https://example.org/steps'\n"
+            f"    RETURN_TYPES = ('FILE',)\n    RETURN_NAMES = ('out',)\n    COMMAND = ['{name}', '{{output}}/out']\n"
+            for name in ("python", "myprogram")
+        ), encoding="utf-8",
+    )
+    registry = NodeRegistry.create_isolated()
+    registry.load_custom_nodes(tmp_path)
+    pipeline = _export([{"id": name, "type": f"portable_{name}", "params": {}} for name in ("python", "myprogram")], registry=registry)
+    assert _step(pipeline, "python").packages == ("python",) and _step(pipeline, "myprogram").packages == ()
+    assert [note for note in pipeline.notes if "install it yourself" in note] == [
+        "Step `myprogram` starts `myprogram`, and the step does not say which package brings it: install it yourself and put it on the PATH."
+    ]
+
+
+def test_a_step_that_asks_a_service_says_that_it_needs_the_internet() -> None:
+    pipeline = _export([
+        {"id": "fetch", "type": "ncbi_efetch", "params": {"accessions": "NR_024570.1"}},
+        {"id": "in", "type": "input_file", "params": {"file": "https://example.org/a.txt"}},
+        {"id": "by_name", "type": "input_fasta", "params": {"reference": "NR_024570.1", "source": "ncbi", "email": "a@example.org"}},
+        {"id": "sub", "type": "subgraph", "params": {"workflow": {"nodes": [{"id": "p", "type": "pdb_download", "params": {"pdb_id": "1abc"}}]}}},
+        {"id": "local", "type": "string_primitive", "params": {"value": "x"}},
+    ])
+    (note,) = [note for note in pipeline.notes if "need the internet" in note]
+    assert set(note.partition(": ")[2].rstrip(".").split(", ")) == {
+        "`fetch` (NCBI)", "`in`", "`by_name` (NCBI)", "`sub` (RCSB PDB)",
+    }
+
+
+def test_every_step_that_calls_a_web_service_says_which() -> None:
+    """Whoever adds a step with the client of bionodulo/nodes/builtin/api names the service in ONLINE_SERVICE."""
+    registry = shared_builtin_registry()
+    silent = []
+    for node_type in registry.object_info():
+        node_class = registry.get(node_type)
+        sources = {sys.modules[owner.__module__].__file__ for owner in node_class.__mro__ if ".builtin." in owner.__module__}
+        asks = any(re.search(r"^\s*(?:client = |async with )\w*(?:APIHttpClient|AsyncClient)\(", Path(path).read_text(encoding="utf-8"), re.M)
+                   for path in sources if path)
+        if asks and not issubclass(node_class, CommandNode) and not node_class.ONLINE_SERVICE:
+            silent.append(node_type)
+    assert silent == []
 
 
 _STEP = """from bionodulo.nodes.base import BaseNode
@@ -668,6 +1043,19 @@ def test_what_cannot_run_here_is_refused_with_a_reason() -> None:
         _export([{"id": "a", "type": "no_such_step", "params": {}}])
     with pytest.raises(PortableError, match="no step to export"):
         portable_pipeline({"nodes": [], "edges": []}, shared_builtin_registry())
+    for nodes in (5, "x", None):
+        with pytest.raises(PortableError, match="no step to export"):
+            portable_pipeline({"nodes": nodes, "edges": []}, shared_builtin_registry())
+    for held in ({"params": ["x"]}, {"params": "x"}, {"inputs": ["x"]}, {"params": None}):
+        with pytest.raises(PortableError, match="of the step 'a' has to hold names"):
+            _export([{"id": "a", "type": "samtools_flagstat", **held}])
+    deep: Any = "x"
+    for _ in range(3000):
+        deep = [deep]
+    with pytest.raises(PortableError, match="nested too deep"):
+        _export([{"id": "a", "type": "samtools_flagstat", "params": {"bam": "data/a.bam"}}], metadata=deep)
+    with pytest.raises(PortableError, match="number without an end"):
+        _export([{"id": "a", "type": "samtools_view", "params": {"alignment": "a/a.bam", "threads": float("inf")}}])
     with pytest.raises(PortableError, match="muted or bypassed"):
         _export([{"id": "a", "type": "gate", "params": {}, "ui": {"muted": True}}])
 
@@ -693,6 +1081,16 @@ def test_the_workflow_without_its_plan_is_one_the_editor_reads() -> None:
 ])
 def test_a_command_keeps_its_meaning_in_a_plain_shell(command: Any, line: tuple[str, bool]) -> None:
     assert shell_line(command) == line
+
+
+def test_what_a_step_asks_is_seen_after_thousands_of_exports_as_well(tmp_path: Path) -> None:
+    def reads_a_variable() -> bool:
+        with rendering(tmp_path) as look:
+            os.environ.get("MY_DB")
+        return look.outside
+
+    assert all(reads_a_variable() for _ in range(2500))
+    os.environ.get("MY_DB")
 
 
 def test_paths_are_written_with_slashes_in_this_thread_only(tmp_path: Path) -> None:

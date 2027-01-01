@@ -4,11 +4,13 @@ The exporters write each step of :func:`portable_pipeline` as a rule, process
 or tool of their format. No step type is known here by name: how a step runs
 decides what it becomes.
 
-* A **tool** step runs one command and nothing else, on files whose names are
-  known before anything runs. It is exported with that command.
-* An **engine** step is any other: a table or a gate in Python, a tool whose
-  files are prepared first, a loop with its body, a step a gate can skip. It is
-  exported as a call of :mod:`bionodulo.converter.run_step`.
+* A **tool** step does what a shell can do, on files whose names are known
+  before anything runs: it starts one command, looks at its files, puts one
+  where the tool wants it (:mod:`bionodulo.converter.real_command`). It is
+  exported with that command.
+* An **engine** step is any other: a table in Python, a tool whose files are
+  read first, a loop with its body, a step a gate can skip. It is exported as a
+  call of :mod:`bionodulo.converter.run_step`.
 
 What passes between two steps is the folder ``results/<step>/``. The rules of a
 run (order, values, what is skipped or bypassed) are the engine's, asked here
@@ -17,7 +19,9 @@ and not written a second time.
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import dataclasses
 import hashlib
 import json
 import logging
@@ -33,7 +37,9 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo import __version__
-from bionodulo.converter.rendering import Relative, rendering, scratch_folder, shell_line
+from bionodulo.converter.readme_text import code, one_line, plain
+from bionodulo.converter.real_command import FOLDER_TESTS, Forms, RealCommand, real_command, shell_lines
+from bionodulo.converter.rendering import ANY_PATH, Relative, rendering, scratch_folder, shell_line
 from bionodulo.converter.run_step import FOLDER, PLAN_KEY, in_every_text
 from bionodulo.core.credentials import CREDENTIAL_REFERENCE_PREFIX, REDACTED, credential_reference_key, is_only_a_mask
 from bionodulo.core.files_read import TEXT_SHAPES, is_looked_up, text_shapes
@@ -55,6 +61,7 @@ from bionodulo.execution.engine.inputs import (
 )
 from bionodulo.execution.engine.mute_bypass import bypass_outputs, skip_decision
 from bionodulo.execution.engine.node_policy import (
+    allows_inactive_inputs,
     continues_on_fail,
     declared_hidden_inputs,
     declared_input_types,
@@ -68,9 +75,14 @@ from bionodulo.execution.engine.plan import ExecutionPlan, PlanError, build_exec
 from bionodulo.execution.engine.subgraph import is_subgraph_node, subgraph_ports
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.known_credentials import TypedCredentials
-from bionodulo.nodes.command_node import CommandNode, render_command_for_run
+from bionodulo.nodes.command_node import CommandNode, render_command_for_run, runs_as_its_command
 from bionodulo.nodes.custom_nodes import custom_folder_of
-from bionodulo.nodes.planned_outputs import outputs_by_name, outputs_known_before
+from bionodulo.nodes.planned_outputs import (
+    outputs_by_name,
+    outputs_known_before,
+    outputs_made_with,
+    says_what_it_hands_on,
+)
 from bionodulo.workflow.cloud_files import (
     _ADDRESS,
     _PLACEHOLDER,
@@ -79,8 +91,16 @@ from bionodulo.workflow.cloud_files import (
     _is_template_data,
     _kind,
 )
-from bionodulo.workflow.graph import NODE_VALUE_KEYS, edge_source, edge_source_port, edge_target_port
+from bionodulo.workflow.graph import (
+    NODE_VALUE_KEYS,
+    edge_source,
+    edge_source_port,
+    edge_target,
+    edge_target_port,
+    listed_edges,
+)
 from bionodulo.workflow.ui_nodes import is_ui_only, node_flag
+from bionodulo.workflow.validation import WORKFLOW_PARAMETER_REFERENCE_RE
 from bionodulo.workflow.workflow_file import workflow_for_result
 
 logger = logging.getLogger(__name__)
@@ -116,6 +136,8 @@ class PortableStep:
     shown: str
     after: tuple[str, ...]
     files: tuple[str, ...]
+    beside: Mapping[str, tuple[str, ...]]
+    """What the step looks for beside one of *files*, such as an index, when it is there: path -> endings (``FILES_BESIDE``)."""
     folder: str
     outputs: Mapping[str, str | list[str] | None]
     packages: tuple[str, ...]
@@ -136,6 +158,11 @@ class PortablePipeline:
     support: Mapping[str, str]
     secrets: tuple[str, ...]
     notes: tuple[str, ...]
+    """Sentences for the README, in Markdown; what stands in them of the workflow is marked (``readme_text.py``)."""
+    without_a_command: tuple[str, ...]
+    """Steps that start a tool with a command that only the run knows, so the pipeline does not show it."""
+    repeated: tuple[str, ...]
+    """Steps that ask for the others to be started again after an error, which a tool step is not."""
     package_spec: str
 
 
@@ -144,8 +171,16 @@ def portable_pipeline(workflow: dict[str, Any], registry: Any) -> PortablePipeli
 
     Raises :class:`PortableError` for a workflow that BioNodulo cannot run either.
     """
-    with evaluating_input_types_once(), scratch_folder() as scratch:
-        return _Export(workflow, registry, scratch).pipeline()
+    try:
+        with evaluating_input_types_once(), scratch_folder() as scratch:
+            return _Export(workflow, registry, scratch).pipeline()
+    except RecursionError as exc:
+        raise PortableError("The workflow holds lists or settings that are nested too deep to be read.") from exc
+
+
+def names_beside(path: str, endings: Iterable[str]) -> list[str]:
+    """The paths that *endings* of :attr:`PortableStep.beside` stand for: ``^.bai`` takes the place of the last ending."""
+    return [posixpath.splitext(path)[0] + ending[1:] if ending[0] == "^" else path + ending for ending in endings]
 
 
 def without_plan(workflow: dict[str, Any]) -> dict[str, Any]:
@@ -260,7 +295,7 @@ class _Secrets:
         self.entries.append({
             "variable": variable,
             "place": list(place),
-            "what": f"{names[-1]} of {names[0]}" if len(names) > 1 else names[0],
+            "what": one_line(f"{names[-1]} of {names[0]}" if len(names) > 1 else names[0]),
             **({"node": node} if node is not None else {}),
             **({"inside": True} if inside else {}),
             **({"json": True} if not isinstance(given, str) else {}),
@@ -296,14 +331,40 @@ class _Secrets:
 
 # What may be a place of the computer the workflow was made on: with a drive, on
 # a share, or below a folder that holds people's files. _is_a_place decides.
+# Git Bash writes C:\Users as /c/Users.
+_PEOPLES_FOLDERS = r"(?:[A-Za-z]/Users|home|Users|root|mnt|media|Volumes|srv|scratch)/"
 _ROOT = (
-    r"(?:(?:(?<![\w/\\])|(?<=\s-[A-Za-z])|(?<=\A-[A-Za-z]))[A-Za-z]:[\\/](?!/)|(?<![\w:/\\])\\\\(?=[\w\\])"
-    r"|(?:(?<![\w.:/\\~*-])|(?<=\s-[A-Za-z])|(?<=\A-[A-Za-z]))/(?:home|Users|root|mnt|media|Volumes|srv|scratch)/)"
+    r"(?:(?:(?<![\w/\\])|(?<=\s-[A-Za-z])|(?<=\A-[A-Za-z]))[A-Za-z]:[\\/](?!/)|(?<![\w:/\\])\\\\(?=[\w\\]|[?.]\\)"
+    rf"|(?<!\w)(?i:file):/+(?:[A-Za-z]:/|{_PEOPLES_FOLDERS})"
+    rf"|(?:(?<![\w.:/\\~*-])|(?<=\s-[A-Za-z])|(?<=\A-[A-Za-z]))/{_PEOPLES_FOLDERS})"
 )
 _PLACE_IN_TEXT = re.compile(rf"""(["'])(?P<quoted>{_ROOT}[^"'\r\n]*)\1|(?P<bare>{_ROOT}[^\s"'`,;|<>()\[\]&]*)""")
 _ENDING = re.compile(r"[^.]\.[A-Za-z]\w{0,9}\Z")
 # The beginning of a sign in a text or a pattern: \\t, \\n, \\d.
 _MAY_BE_A_SIGN = re.compile(r"[abdfnrstvwxDSWB]")
+# Windows also writes C:\x as \\?\C:\x, and \\server\share as \\?\UNC\server\share.
+_LONG_FORM = re.compile(r"\A[\\/]{2}[?.][\\/]+(UNC[\\/]+)?", re.IGNORECASE)
+_FILE_ADDRESS = re.compile(r"\Afile:(?:(?=//[^/])|/*(?=/[^/])/?(?=[A-Za-z]:/)|/*(?=/))", re.IGNORECASE)
+_A_HOME = re.compile(r"(?:[A-Za-z]:)?[\\/]+(?:home|Users)[\\/]+[^\\/]+[\\/]*", re.IGNORECASE)
+
+
+def _in_short_form(path: str) -> str:
+    path = _FILE_ADDRESS.sub("", path)
+    path = re.sub(r"\A/([A-Za-z])/(?=Users/)", lambda drive: f"{drive[1].upper()}:/", path)
+    return _LONG_FORM.sub(lambda start: "\\\\" if start[1] else "", path)
+
+
+def _name_alone(path: str) -> str:
+    """The last part of *path*: no folder of a computer, and no name of its owner."""
+    path = _in_short_form(path.strip())
+    return "~" if _A_HOME.fullmatch(path) else re.split(r"[\\/]+", path.rstrip("\\/"))[-1]
+
+
+def _without_folders(text: str) -> str:
+    """*text*, one path or several, with the name alone of each that starts from the root of a disk."""
+    return "".join(
+        _name_alone(piece) if _ABSOLUTE.match(piece.strip()) else piece for piece in re.split(r"([,;\t\r\n]+\s*)", text)
+    )
 
 
 def _is_a_place(text: str, *, whole: bool) -> bool | None:
@@ -316,6 +377,7 @@ def _is_a_place(text: str, *, whole: bool) -> bool | None:
     """
     if whole and re.search(r"\.[A-Za-z]\w*\s|\s--?\w", text):
         return False  # a command line, whose words are asked about one by one
+    text = _in_short_form(text)
     path = re.sub(r"\\+", "/", text[2:] if text.startswith("\\\\") else text)
     home = os.path.expanduser("~").replace("\\", "/")
     if home.count("/") > 1 and f"{path}/".casefold().startswith(f"{home}/".casefold()):
@@ -345,13 +407,19 @@ def _is_a_place(text: str, *, whole: bool) -> bool | None:
     return True if whole and with_ending and names[0] != "root" else None
 
 
-_ABSOLUTE = re.compile(r"[\\/]|~[\w.-]*[\\/]|[A-Za-z]:[\\/]")
+_ABSOLUTE = re.compile(r"[\\/]|~[\w.-]*[\\/]|[A-Za-z]:[\\/]|(?i:file):[\\/]")
 # Something to be filled in, or a pattern for several files: no name of a file, in all likelihood.
 _TO_FILL_IN = re.compile(r"\{+\s*[A-Za-z_][\w.-]*\s*\}|[*?]")
 _NO_PLACE_OF_A_PERSON = re.compile(r"/(?:dev|proc)(?:/|$)")
 _SAFE_PART = re.compile(r"[\w.+@=][\w.+@=-]*")
-# Names in the pipeline's folder that are taken.
-_TAKEN = frozenset({"results", "custom_nodes", "work", "workflow.json", "envs", "readme.md"})
+# Names in the pipeline's folder that are taken: what one of the formats writes there itself, or its program does.
+_TAKEN = frozenset({
+    "results", "custom_nodes", "workflow.json", "envs", "readme.md",
+    "snakefile", "logs",
+    "main.nf", "nextflow.config", "params.yaml", "params.example.yaml", "work",
+    "workflow.cwl", "job.yml", "cwltool_deps",
+    "workflow.ga", "tools", "tool_conf.xml", "downloads", "galaxy.json", "unpacked",
+})
 # An uploaded file of the hosted editor: uploads/<team>/<id>__<name>.
 _CLOUD_KEY = re.compile(r"uploads/[^/]+/[0-9A-Za-z-]+__([^/]+)")
 _SEVERAL = re.compile(r"[,;\t\r\n]")
@@ -385,13 +453,15 @@ class _Files:
         """The paths that each step names, without addresses."""
         self.only_plain = True
         """The first time through the workflow: names that stay as they are go first, the others are put around them."""
+        self.in_folders: dict[str, None] = {}
+        """Paths in a folder that is brought for them."""
         self._named: dict[str, str] = {}
         self._folders: dict[str, str] = {}
         self._taken: dict[str, str] = {}
 
     def place(self, original: str) -> str:
         """The path of *original* in the pipeline: itself when that is relative and plain, else ``data/<name>``."""
-        key = original.strip().replace("\\", "/").rstrip("/")
+        key = _in_short_form(original.strip()).replace("\\", "/").rstrip("/")
         absolute = _ABSOLUTE.match(original.strip()) is not None
         if not absolute:
             key = posixpath.normpath(key)
@@ -400,7 +470,8 @@ class _Files:
         parts = key.split("/")
         plain = (
             not absolute and all(map(_SAFE_PART.fullmatch, parts)) and ".." not in parts
-            and parts[0].lower() not in _TAKEN and not _CLOUD_KEY.fullmatch(key)
+            # The programs keep their own files under names with a dot in front.
+            and parts[0].lower() not in _TAKEN and parts[0][0] != "." and not _CLOUD_KEY.fullmatch(key)
         )
         if self.only_plain and not plain:
             return original
@@ -411,6 +482,8 @@ class _Files:
 
     def _in_data(self, original: str) -> str:
         around, _, name = original.rpartition("/")
+        if _A_HOME.fullmatch(original):
+            name = "home"
         cloud = _CLOUD_KEY.fullmatch(original)
         name = re.sub(r"[^\w.+@=-]+", "_", cloud.group(1) if cloud else name).lstrip("-") or "file"
         # What lies beside a file, such as its index, is looked for beside it: one folder stays one folder.
@@ -431,7 +504,7 @@ class _Files:
             self.read_by.setdefault(step, {})[path] = None
         shown = original.strip()
         if _ABSOLUTE.match(shown) and kind != "url":
-            shown = re.split(r"[\\/]+", shown.rstrip("\\/"))[-1]
+            shown = _name_alone(shown)
         self.found.setdefault((path, kind), PortableFile(path, shown, kind, step, port))
 
 
@@ -446,6 +519,8 @@ class _FileInput:
     """It is what an input step brings into the workflow."""
     sure: bool
     """Its type is one of files. The engine takes any type it does not know for one, a JSON value too."""
+    beginning: bool = False
+    """It names several files by what they begin with, such as a BLAST database; there need be none of just that name."""
 
 
 def _file_inputs(registry: Any, node: dict[str, Any]) -> dict[str, _FileInput]:
@@ -480,13 +555,20 @@ def _file_inputs(registry: Any, node: dict[str, Any]) -> dict[str, _FileInput]:
     # An input step takes the whole text for one path.
     shapes |= dict.fromkeys(sources, "whole")
     whole_folder = getattr(node_class, "EXPECTED_KIND", "") == "directory"
+    beside = _endings_beside(node_class)
     return {
         name: _FileInput(
             shape, kinds.get(name) == "directory" or (name in sources and whole_folder), name in sources,
             name in sources or name in in_texts or kinds.get(name) is not None,
+            name in beside and (kinds.get(name) == "directory" or any("*" in ending for ending in beside[name])),
         )
         for name, shape in shapes.items()
     }
+
+
+def _endings_beside(node_class: Any) -> dict[str, tuple[str, ...]]:
+    declared = getattr(node_class, "FILES_BESIDE", None) or {}
+    return {name: (endings,) if isinstance(endings, str) else tuple(endings) for name, endings in declared.items()}
 
 
 def _typed_value(node: dict[str, Any], name: str) -> Any:
@@ -506,12 +588,64 @@ def _nodes(workflow: Any) -> list[dict[str, Any]]:
             if isinstance(node, dict):
                 node.setdefault("id", str(node_id))
         raw = list(raw.values())
-    return [node for node in raw or [] if isinstance(node, dict) and not is_ui_only(node.get("type"))]
+    if not isinstance(raw, list):
+        return []
+    return [node for node in raw if isinstance(node, dict) and not is_ui_only(node.get("type"))]
 
 
 # ---------------------------------------------------------------------------
 # The export
 # ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Around:
+    """Where in the workflow a text stands."""
+
+    step: str = ""
+    port: str = ""
+    runs: bool = False
+    """A run reads it."""
+    shown: bool = False
+    """The editor shows it and no run reads it: a title, a note."""
+    linked: Mapping[str, set[str]] = field(default_factory=dict)
+    """Of the level around it: what a link replaces (``_Export._linked``)."""
+    replaced: frozenset[str] = frozenset()
+
+    def inside(self, held: dict[str, Any], key: str, export: _Export) -> _Around:
+        """Where the value of *key* in *held* stands."""
+        if isinstance(held.get("nodes"), (list, dict)):
+            if key == "parameters" and not self.step:
+                return _Around(_OF_THE_WORKFLOW, runs=True)
+            return dataclasses.replace(
+                self, port=self.port or key, shown=self.shown or key in _ONLY_SHOWN,
+                linked=export._linked(held) if key == "nodes" else {},
+            )
+        node_id = held.get("id")
+        if node_id is not None and (
+            (isinstance(held.get("type"), str) and not self.step)
+            or any(isinstance(held.get(name), dict) for name in NODE_VALUE_KEYS)
+        ):
+            return self._in_a_step(held, key, export.ids.get(str(node_id), ""))
+        if self.step == _OF_THE_WORKFLOW and not self.port and "name" in held and key in ("description", "label"):
+            return dataclasses.replace(self, runs=False, shown=True)
+        return dataclasses.replace(
+            self, port=self.port if self.port or key == "value" else key, runs=self.runs and key not in self.replaced,
+            shown=self.shown and not (self.port == "ui" and key == "validation"), replaced=frozenset(),
+        )
+
+    def _in_a_step(self, node: dict[str, Any], key: str, step: str) -> _Around:
+        off = node_flag(node, "muted") or node_flag(node, "bypassed")
+        runs = self.runs if self.step else bool(step) and not off
+        if key in NODE_VALUE_KEYS:
+            # A step inside a subgraph has settings with names of their own.
+            return _Around(
+                self.step or step, "", runs, shown=is_ui_only(node.get("type")),
+                replaced=frozenset(self.linked.get(str(node.get("id")), ())),
+            )
+        return _Around(
+            self.step or step, key, runs and key not in ("ui", "meta", "position"), shown=key in _ONLY_SHOWN or key == "ui",
+        )
 
 
 @dataclass
@@ -524,6 +658,7 @@ class _Known:
     # Of a tool step: the folders it needs, the command and the line shown.
     command: str = ""
     shown: str = ""
+    more_packages: tuple[str, ...] = ()
     threads: int = 1
     outputs: dict[str, str | list[str] | None] = field(default_factory=dict)
     after: tuple[str, ...] = ()
@@ -560,16 +695,29 @@ class _Export:
         self.may_name_a_place: dict[tuple[str, str], None] = {}
         self.runs_others: set[str] = set()
         self._name_the_files()
+        self.as_read = {str(node["id"]): node for node in self._as_read(self.workflow) if node.get("id") is not None}
+        """The steps without the values typed into a setting that a link replaces."""
 
         self.plan = self._planned()
         self.known: dict[str, _Known] = {}
         self.node_outputs: dict[str, dict[str, Any]] = {}
         self.skipped: set[str] = set()
+        self.listed: dict[str, Forms] = {}
+        """Folders of steps that said which files they leave there."""
         self.empty: dict[str, set[str]] = {source: set(ports) for source, ports in self.plan.inner_outputs.items()}
 
     def _refuse_what_cannot_run(self, workflow: dict[str, Any]) -> None:
         if not isinstance(workflow, dict) or not _nodes(workflow):
             raise PortableError("The workflow has no step to export.")
+        for level in _levels(workflow):
+            for node in _nodes(level):
+                for key in (*NODE_VALUE_KEYS, "outputs"):
+                    if key in node and not isinstance(node[key], dict):
+                        raise PortableError(f"'{key}' of the step '{node.get('id')}' has to hold names with their values.")
+        try:
+            json.dumps(workflow, allow_nan=False, default=str)
+        except ValueError as exc:
+            raise PortableError("A setting of the workflow holds a number without an end, which no file can hold.") from exc
         unknown = sorted({
             str(node.get("type")) for level in _levels(workflow) for node in _nodes(level)
             if not is_subgraph_node(node) and not node_flag(node, "muted") and node_class_for(self.registry, node) is None
@@ -608,7 +756,7 @@ class _Export:
         self.files.only_plain = False
         self.doubtful.clear()
         self._name_the_files_once(self.workflow)
-        self.workflow = self._without_other_places(self.workflow)
+        self.workflow = self._without_other_places(self.workflow, _Around())
         self._add_template_data()
 
     def _name_the_files_once(self, workflow: dict[str, Any]) -> None:
@@ -617,8 +765,10 @@ class _Export:
                 parameters = resolve_workflow_parameters(level.get("parameters"), {})
             except ValueError:
                 parameters = {}
+            linked = self._linked(level)
             for node in _nodes(level):
                 step_id = step or self.ids.get(str(node.get("id")), "")
+                replaced = linked.get(str(node.get("id")), ())
                 inputs = _file_inputs(self.registry, node)
                 counts = not node_flag(node, "muted") and not node_flag(node, "bypassed")
                 for held in [node[key] for key in NODE_VALUE_KEYS if isinstance(node.get(key), dict)]:
@@ -626,7 +776,8 @@ class _Export:
                         entry = held[name]
                         wrapped = isinstance(entry, dict) and "value" in entry
                         value = entry["value"] if wrapped else entry
-                        changed = self._with_files(value, inputs[name], parameters, step_id if counts else "", name)
+                        reader = step_id if counts and name not in replaced else ""
+                        changed = self._with_files(value, inputs[name], parameters, reader, name)
                         held[name] = {**entry, "value": changed} if wrapped else changed
                 if _runs_another_workflow(node_class_for(self.registry, node)) and counts:
                     self._name_the_inner_workflow(node, parameters, step_id)
@@ -638,7 +789,7 @@ class _Export:
         text = given.strip() if isinstance(given, str) else ""
         if not text or REDACTED in text or _TO_FILL_IN.search(text) or _ADDRESS.match(text):
             return
-        if _ABSOLUTE.match(text) or re.search(r"[\\/]", text):
+        if _ABSOLUTE.match(text) or re.search(r"[\\/]", text) or not text.isprintable():
             place = self.files.place(text)
             for held in (node[key] for key in NODE_VALUE_KEYS if isinstance(node.get(key), dict)):
                 if "workflow_path" in held:
@@ -721,9 +872,22 @@ class _Export:
                 if taken.shape not in ("path", "json") and (_ENDING.search(path) or not re.search(r"\s", path)):
                     self._doubt(step, port, text)
                 return text
-        if _TO_FILL_IN.search(path) or (not taken.sure and (_PLACEHOLDER.search(path) or _SEVERAL.search(path))):
+        # An input step takes each sign for a part of the name, and only a parameter of the workflow is filled in there.
+        to_fill_in = WORKFLOW_PARAMETER_REFERENCE_RE if taken.source else _TO_FILL_IN
+        if to_fill_in.search(_in_short_form(path)) or (
+            not taken.sure and (_PLACEHOLDER.search(path) or _SEVERAL.search(path))
+        ):
             self._doubt(step, port, text)
             return text
+        around = re.fullmatch(r"(.*[^\\/:.])[\\/]+([^\\/]+)", path) if taken.beginning else None
+        if around:
+            folder_place = self.files.place(around[1])
+            place = f"{folder_place}/{around[2]}"
+            if step:
+                self.files.note(folder_place, around[1], "folder", step, port)
+                self.files.in_folders[place] = None
+            # The engine finds no file of just that name, and hands a relative path on as it stands.
+            return f"{FOLDER}/{place}" if absolute else place
         place = self.files.place(path)
         if step:
             folder = taken.folder and not _ENDING.search(path)
@@ -733,51 +897,101 @@ class _Export:
 
     def _doubt(self, step: str, port: str, text: str) -> None:
         if step and step != _OF_THE_WORKFLOW:
-            self.doubtful.setdefault((step, port), " ".join(text.split()))
+            self.doubtful.setdefault((step, port), one_line(_without_folders(text)))
 
-    def _without_other_places(self, value: Any, step: str = "", port: str = "", *, runs: bool = False) -> Any:
+    def _linked(self, level: dict[str, Any]) -> dict[str, set[str]]:
+        """By step of *level*, the settings whose typed value no run reads, because a link replaces it.
+
+        It does when it hands something on (``resolve_inputs``). After a step
+        that may end without that output the typed value counts, and after one
+        that is skipped it does for a report.
+        """
+        nodes = {str(node.get("id")): node for node in _nodes(level)}
+        into: dict[str, set[str]] = {}
+        for edge in listed_edges(level):
+            into.setdefault(str(edge_target(edge)), set()).add(str(edge_target_port(edge)))
+        found: dict[str, set[str]] = {}
+        for edge in listed_edges(level):
+            source, target = nodes.get(str(edge_source(edge))), nodes.get(str(edge_target(edge)))
+            port = edge_target_port(edge)
+            if source is None or target is None or port is None or _typed_value(target, port) in (None, "", []):
+                continue
+            if allows_inactive_inputs(node_class_for(self.registry, target)):
+                continue
+            if self._always_hands_on(source, edge_source_port(edge), into.get(str(edge_source(edge)), ()), level.get("parameters")):
+                found.setdefault(str(target.get("id")), set()).add(port)
+        return found
+
+    def _always_hands_on(self, node: dict[str, Any], port: str | None, linked: Iterable[str], parameters: Any) -> bool:
+        """Whether a step behind *node* gets a value from its output *port* whenever it runs."""
+        node_class = node_class_for(self.registry, node)
+        if node_class is None or is_subgraph_node(node) or node_flag(node, "bypassed") or continues_on_fail(node):
+            return False
+        if node_flag(node, "muted") or (routes_flow(node_class) and port in (getattr(node_class, "RETURN_NAMES", ()) or ())):
+            return True  # The step behind a closed way is skipped.
+        try:
+            linked_in = dict.fromkeys(linked, "linked")
+            values = with_defaults(node, linked_in, node_class, resolve_workflow_parameters(parameters, {}))
+            values = values_for_step(node_class, values)
+            if runs_as_its_command(node_class) and not says_what_it_hands_on(node_class):
+                made: dict[str, Any] | None = outputs_made_with(node_class, values)
+            else:
+                made = outputs_known_before(node_class, values, [], Path("step"))
+        except Exception:  # noqa: BLE001 - then only the run can tell
+            return False
+        return made is not None and (port in made or "default" in made)
+
+    def _as_read(self, level: dict[str, Any]) -> list[dict[str, Any]]:
+        """The steps of *level*, at any depth, without the values that a link replaces."""
+        linked = self._linked(level)
+        found = []
+        for node in _nodes(level):
+            replaced = linked.get(str(node.get("id")), ())
+            held = {
+                key: {name: value for name, value in node[key].items() if name not in replaced}
+                for key in NODE_VALUE_KEYS if key in node
+            }
+            if is_subgraph_node(node) and isinstance(inner := held.get("params", {}).get("workflow"), dict):
+                held["params"]["workflow"] = {**inner, "nodes": self._as_read(inner)}
+            found.append({**node, **held})
+        return found
+
+    def _without_other_places(self, value: Any, around: _Around) -> Any:
         """*value* without a place of this computer in any text, also in a script, a note or a title."""
         if isinstance(value, dict):
-            node_id = value.get("id")
-            if isinstance(value.get("type"), str) and node_id is not None and str(node_id) in self.ids and not step:
-                step, runs = self.ids[str(node_id)], not (node_flag(value, "muted") or node_flag(value, "bypassed"))
-            if node_id is not None and any(isinstance(value.get(key), dict) for key in NODE_VALUE_KEYS):
-                port = ""  # a step, also one inside a subgraph: its settings have names of their own
-            return {
-                key: self._without_other_places(item, step or _OF_THE_WORKFLOW, "", runs=True)
-                if key == "parameters" and not port and not step
-                else self._without_other_places(
-                    item, step, port if port or key in (*NODE_VALUE_KEYS, "value") else str(key),
-                    runs=runs and key not in ("ui", "meta", "position"),
-                )
-                for key, item in value.items()
-            }
+            return {key: self._without_other_places(item, around.inside(value, key, self)) for key, item in value.items()}
         if isinstance(value, list):
-            return [self._without_other_places(item, step, port, runs=runs) for item in value]
+            return [self._without_other_places(item, around) for item in value]
         if not isinstance(value, str):
             return value
         whole = value.strip()
-        if "\n" not in whole and re.match(_ROOT, whole) and _is_a_place(whole, whole=True):
-            return self._place_for(whole, step, port, runs)
-        if runs and port and step != _OF_THE_WORKFLOW and (step, port) not in self.doubtful:
-            self._note_a_file_by_name(whole, step, port)
+        if "\n" not in whole and re.match(_ROOT, whole) and (sure := _is_a_place(whole, whole=True)) is not False:
+            if around.shown:
+                return _name_alone(whole)
+            if sure:
+                return self._place_for(whole, around)
+        if around.runs and around.port and around.step != _OF_THE_WORKFLOW and (around.step, around.port) not in self.doubtful:
+            self._note_a_file_by_name(whole, around.step, around.port)
 
         def replaced(found: re.Match[str]) -> str:
             kind = found.lastgroup or "bare"
             # What ends a sentence is no part of the path.
             text = found[kind] if kind == "quoted" else found[kind].rstrip(".:!?")
             sure = _is_a_place(text, whole=False)
-            if sure:
+            if sure or (sure is None and around.shown):
                 start = found.start(kind) - found.start()
-                return found[0][:start] + self._place_for(text, step, port, runs) + found[0][start + len(text):]
-            if sure is None and runs and step != _OF_THE_WORKFLOW:
-                self.may_name_a_place.setdefault((step, port))
+                place = _name_alone(text) if around.shown else self._place_for(text, around)
+                return found[0][:start] + place + found[0][start + len(text):]
+            if sure is None and around.runs and around.step != _OF_THE_WORKFLOW:
+                self.may_name_a_place.setdefault((around.step, around.port))
             return found[0]
 
         return _PLACE_IN_TEXT.sub(replaced, value)
 
-    def _place_for(self, text: str, step: str, port: str, runs: bool) -> str:
+    def _place_for(self, text: str, around: _Around) -> str:
         """The place in the pipeline for *text*, a path of this computer that stands in any text."""
+        address = "file://" if text[:5].lower() == "file:" else ""
+        text = _in_short_form(text)
         share = text.startswith("\\\\")
         path, rest = ("//" if share else "") + re.sub(r"\\+", "/", text).lstrip("/" if share else ""), ""
         pattern = re.search(r"/[^/]*[*?{}$]", path)
@@ -785,16 +999,19 @@ class _Export:
             # Several files, or a name that is still to be filled in: the folder they lie in is brought.
             path, rest = path[:pattern.start()], path[pattern.start():]
         place = self.files.place(path)
-        if runs:
-            self.files.note(place, path, "folder" if rest else "file", "" if step == _OF_THE_WORKFLOW else step, port)
-        return (f"{FOLDER}/{place}" if step else place) + rest
+        if around.runs:
+            step = "" if around.step == _OF_THE_WORKFLOW else around.step
+            self.files.note(place, path, "folder" if rest else "file", step, around.port)
+        return (f"{address}{FOLDER}/{place}" if around.step else place) + rest
 
     def _note_a_file_by_name(self, text: str, step: str, port: str) -> None:
         """Remember a text that is no file input and reads like a relative path: the step may open it in the workspace."""
         if "/" not in text or not _WRITTEN_LIKE_A_FILE.fullmatch(text) or _ABSOLUTE.match(text) or _ADDRESS.match(text):
             return
         name = text.removeprefix("./")
-        if _PLACEHOLDER.search(text) or any((name, kind) in self.files.found for kind in ("file", "folder", "url")):
+        if _PLACEHOLDER.search(text) or name in self.files.in_folders or any(
+            (name, kind) in self.files.found for kind in ("file", "folder", "url")
+        ):
             return
         self.file_by_name.setdefault((step, port), text)
 
@@ -802,8 +1019,9 @@ class _Export:
         """Bring the data files of the app's own templates along: no package of BioNodulo has them."""
         root = Path(__file__).resolve().parents[2]
         for entry in self.files.found.values():
-            template = root / "templates" / f"{entry.original.removesuffix('.json')}.json"
-            if entry.port == "workflow_path" and re.fullmatch(r"[\w-]+(?:\.json)?", entry.original) and template.is_file():
+            named = re.fullmatch(r"workflows/([\w-]+)\.json", entry.path) if entry.port == "workflow_path" else None
+            template = root / "templates" / f"{named[1]}.json" if named else None
+            if template is not None and template.is_file():
                 # A Sub-Workflow step takes a template by its name.
                 self._add_text(template, entry.path)
                 for name in set(re.findall(r"templates/data/[\w./-]+", self.support.get(entry.path, ""))):
@@ -892,22 +1110,87 @@ class _Export:
         kwargs = self._values(node_id, node, node_class, known.files)
         known.threads = _count(kwargs.get("threads"))
         handed_on = None
+        # What a value may name that it hands on, whatever its own command needs.
+        after, files = known.after, known.files
         if hasattr(node_class, "render_command"):
             handed_on = self._render(node_id, node, node_class, kwargs, step_dir, known, settled)
         elif settled:
             handed_on = self._outputs_before_the_run(node_class, kwargs, step_dir)
         fixed = (
-            handed_on is not None and not routes_flow(node_class) and not continues_on_fail(node)
-            and not self.relative.is_made_of_it(json.dumps(handed_on, default=str))
+            handed_on is not None and (not routes_flow(node_class) or says_what_it_hands_on(node_class))
+            and not continues_on_fail(node) and not self.relative.is_made_of_it(json.dumps(handed_on, default=str))
+            # The run hands on the credential itself, which only the engine has then.
+            and REDACTED not in json.dumps(handed_on, default=str)
         )
         if fixed:
             self.node_outputs[node_id] = handed_on or {}
         known.settled = settled and fixed
         if known.settled:
-            known.outputs = {name: self._output_path(value, step_dir) for name, value in self.node_outputs[node_id].items()}
+            outputs = {str(name): None for name in names} | self.node_outputs[node_id]
+            if not known.tool and not runs_as_its_command(node_class):
+                self._render_in_a_shell(node_id, node, node_class, kwargs, step_dir, known)
+            known.outputs = {name: self._output_path(value, step_dir) for name, value in outputs.items()}
+            self.listed.update(self._stand_in(node_class, kwargs, self.node_outputs[node_id], step_dir))
         if not fixed or not self._stays_in(handed_on, step_dir):
-            known.passes_after, known.passes_files = known.after, known.files
+            known.passes_after, known.passes_files = after, files
         return known
+
+    def _render_in_a_shell(
+        self, node_id: str, node: dict[str, Any], node_class: Any, kwargs: dict[str, Any], step_dir: Path, known: _Known,
+    ) -> None:
+        """Export a step without a tool as the lines of a shell that it says do the same (``IN_A_SHELL``)."""
+        if not self._can_be_a_tool(node_id, node, node_class, kwargs):
+            return
+        real = real_command(
+            node_class, kwargs, step_dir, self.scratch, listed=self.listed, unsure=self._unsure_places(),
+            stand_in=lambda _planned: {},
+        )
+        line = self._tool_line(node, node_class, real, self.node_outputs[node_id], "") if real is not None else None
+        if real is not None and line is not None:
+            known.tool, known.command, known.shown = True, line, ""
+            known.more_packages = real.shell.packages if real.shell is not None else ()
+
+    def _unsure_places(self) -> frozenset[str]:
+        return frozenset((self.scratch / path).as_posix() for path in self.files.in_folders)
+
+    def _can_be_a_tool(self, node_id: str, node: dict[str, Any], node_class: Any, kwargs: dict[str, Any]) -> bool:
+        """Whether nothing that the person or the workflow says of this step needs the engine, which fills in credentials."""
+        return (
+            REDACTED not in json.dumps(kwargs, default=str)
+            and not any(step == self.ids[node_id] for step, _port in self.doubtful)
+            and not inputs_without_a_value(node_class, kwargs)
+            and not continues_on_fail(node)
+        )
+
+    def _stand_in(self, node_class: Any, values: dict[str, Any], outputs: Mapping[str, Any], step_dir: Path) -> dict[str, Forms]:
+        """Make what stands for *outputs*, those in the step's own folder, and return the folders whose files are all known.
+
+        An output that may be a file or a folder gets nothing: a question about it is one nobody can answer.
+        """
+        types = dict(zip(getattr(node_class, "RETURN_NAMES", ()) or (), getattr(node_class, "RETURN_TYPES", ()) or ()))
+        try:
+            inside = node_class.FILES_IN_OUTPUTS(dict(values))
+        except Exception:  # noqa: BLE001 - then nobody knows
+            inside = {}
+        listed: dict[str, Forms] = {}
+        for name, value in outputs.items():
+            kind = str(types.get(name, "")).upper()
+            for path in value if isinstance(value, (list, tuple)) else [value]:
+                if not isinstance(path, (str, Path)) or not str(path).startswith((f"{step_dir}", step_dir.as_posix())):
+                    continue
+                place = Path(path)
+                if place.exists():
+                    if name not in inside:
+                        continue
+                elif name not in inside and kind != "DIRECTORY" and not kind.endswith("_DIR"):
+                    if place.suffix not in ("", ".out"):
+                        place.parent.mkdir(parents=True, exist_ok=True)
+                        place.write_bytes(b".")
+                    continue
+                place.mkdir(parents=True, exist_ok=True)
+                if name in inside:
+                    listed[place.as_posix()] = inside[name]
+        return listed
 
     def _stays_in(self, value: Any, step_dir: Path) -> bool:
         """Whether no text in *value* names a place of the pipeline outside of *step_dir*, such as the step's own input."""
@@ -916,7 +1199,7 @@ class _Export:
 
     def _outputs_before_the_run(self, node_class: Any, kwargs: dict[str, Any], step_dir: Path) -> dict[str, Any] | None:
         try:
-            with rendering(step_dir, node_class):
+            with rendering(step_dir, node_class, within=self.scratch):
                 return _as_text(outputs_known_before(node_class, dict(kwargs), [], step_dir))
         except Exception:  # noqa: BLE001 - then only the run can tell
             return None
@@ -931,22 +1214,23 @@ class _Export:
         hidden = declared_hidden_inputs(node_class)
         given = {name: value for name, value in given.items() if not str(name).startswith("_") or name in hidden}
         self._make_stand_ins(files)
-        found = resolve_file_paths(self.scratch, node_class, without_run_plumbing(node_class, given))
-        # On Windows the engine writes a file it found with backslashes.
-        written = re.compile(rf"{re.escape(str(self.scratch))}(?:\\[\w.+@=-]+)*")
-        return in_every_text(found, lambda text: written.sub(lambda place: place.group().replace("\\", "/"), text))
+        with rendering(self.scratch):
+            return resolve_file_paths(self.scratch, node_class, without_run_plumbing(node_class, given))
 
     def _make_stand_ins(self, files: tuple[str, ...]) -> None:
         """Empty files where the person's will be: the engine writes a path in full only when something is there."""
-        for path in files:
+        inside = [path for path in self.files.in_folders if any(path.startswith(f"{folder}/") for folder in files)]
+        for path in (*files, *inside):
             place = self.scratch / path
             if place.exists():
                 continue
-            place.parent.mkdir(parents=True, exist_ok=True)
-            if (path, "folder") in self.files.found:
-                place.mkdir()
-            else:
-                place.touch()
+            # A name that this computer does not take may do well where the pipeline runs.
+            with contextlib.suppress(OSError):
+                place.parent.mkdir(parents=True, exist_ok=True)
+                if (path, "folder") in self.files.found:
+                    place.mkdir()
+                else:
+                    place.write_bytes(b".")
 
     def _render(
         self, node_id: str, node: dict[str, Any], node_class: Any, kwargs: dict[str, Any], step_dir: Path,
@@ -960,60 +1244,51 @@ class _Export:
         planned_names: dict[str, Any] | None = None
         handed_on: dict[str, Any] | None = None
         command: str | list[str] | None = None
-        valid: Any = False
-        with rendering(step_dir, node_class) as look:
-            try:
-                valid = node_class.VALIDATE_INPUTS(values)
-            except Exception as exc:  # noqa: BLE001 - the run will say it to the person
-                valid = str(exc)
-            checked_on_disk = look.outside
+        made_of_a_file = False
+        with rendering(step_dir, node_class, within=self.scratch) as look:
             try:
                 planned = node_class.PLAN_OUTPUTS(values, step_dir)
                 handed_on = _as_text(outputs_known_before(node_class, dict(values), planned, step_dir))
                 planned_names = _as_text(outputs_by_name(node_class, planned))
-                look.in_full = False
+                # What lies in a file here only stands for one: names that come from there are not those of the run.
+                made_of_a_file = look.outside
                 command, _shown = render_command_for_run(node_class, values)
             except Exception as exc:  # noqa: BLE001 - it can depend on what only the run knows
                 logger.debug("%s cannot be rendered before the run: %s", node_id, exc)
         made = list(step_dir.rglob("*"))
+        if made_of_a_file:
+            handed_on = None
         if planned_names is not None and handed_on is None:
             self.node_outputs[node_id] = planned_names
         if not command:
             return handed_on
-        plain = (
-            settled
-            and isinstance(node_class, type) and issubclass(node_class, CommandNode)
-            and node_class.run is CommandNode.run
-            and not any(
-                _overrides(node_class, hook)
-                for hook in ("PREPARE_EXECUTION", "CHECK_FILES", "VERIFY_OUTPUTS", "REQUIRED_OUTPUT_PATHS")
-            )
-            and external_binary.spec_for(node_class) is None
-            and not node_class.WORKING_DIR
-            and valid is True and not checked_on_disk and not look.outside
-            # A path the class asked for from the root of the disk has a reason, and there is none before the run.
-            and not look.in_full
-            and not any(step == self.ids[node_id] for step, _port in self.doubtful)
-            and not inputs_without_a_value(node_class, kwargs)
-            and not inline_output_validation_rules(node)
-            and not continues_on_fail(node)
-            and not routes_flow(node_class)
-            and isinstance(planned, (list, tuple))
-            and self._stays_in([str(path) for path in _as_text(planned)], step_dir)
-            and not any(path.is_file() or path.is_symlink() for path in made)
-        )
-        folders = sorted({path for path in made if path.is_dir()} | {node_out})
         in_own = bool(node_class.RUN_IN_NODE_OUTPUT_DIR) if hasattr(node_class, "RUN_IN_NODE_OUTPUT_DIR") else False
         working = f"results/{self.ids[node_id]}" + (f"/{node_class.NODE_ID}" if in_own else "")
         if node_class.REQUIRES_EXTERNAL_TOOLS and not any(path.is_file() for path in made):
             # Not when it starts a script that rendering wrote: the next one has another name.
             known.shown = self._shown_line(command, working)
-        if plain:
-            line = self._tool_line(node_class, command, [Path(path) for path in planned], folders, working)
-            if line is not None:
-                known.tool, known.command = True, self._checks_of(known.files, line) + line
-                direct = {self.ids[source] for source in self._reads(node_id)}
-                known.after = tuple(step for step in known.after if step in direct or _names(line, f"results/{step}"))
+        if not (
+            settled and runs_as_its_command(node_class) and handed_on is not None
+            and external_binary.spec_for(node_class) is None
+            and not node_class.WORKING_DIR
+            and not routes_flow(node_class)
+            and self._can_be_a_tool(node_id, node, node_class, kwargs)
+            and isinstance(planned, (list, tuple))
+            and self._stays_in([str(path) for path in _as_text(planned)], step_dir)
+        ):
+            return handed_on
+
+        def stand_in(planned: list[Path]) -> dict[str, Forms]:
+            return self._stand_in(node_class, kwargs, _as_text(outputs_by_name(node_class, planned)), step_dir)
+
+        real = real_command(
+            node_class, values, step_dir, self.scratch, listed=self.listed, unsure=self._unsure_places(), stand_in=stand_in,
+        )
+        line = self._tool_line(node, node_class, real, handed_on, working) if real is not None else None
+        if line is not None:
+            known.tool, known.command = True, self._checks_of(known.files, line) + line
+            direct = {self.ids[source] for source in self._reads(node_id)}
+            known.after = tuple(step for step in known.after if step in direct or _names(line, f"results/{step}"))
         return handed_on
 
     def _checks_of(self, files: tuple[str, ...], line: str) -> str:
@@ -1049,25 +1324,82 @@ class _Export:
         return None if None in words else [str(word) for word in words]
 
     def _tool_line(
-        self, node_class: type[CommandNode], command: str | list[str], planned: list[Path], folders: list[Path],
-        working: str,
+        self, node: dict[str, Any], node_class: Any, real: RealCommand, handed_on: Mapping[str, Any], working: str,
     ) -> str | None:
-        """The command line of a tool step as ``CommandNode.run`` runs it, None when the engine has to run it."""
-        written = self._written(command, working)
-        if not written or REDACTED in (text := written if isinstance(written, str) else "\0".join(written)) or "\n" in text:
+        """The command line of a tool step as its run does it, None when the engine has to run it."""
+        around = shell_lines(real, self.relative)
+        checks = self._inline_checks(node, handed_on)
+        if around is None or checks is None:
             return None
-        if _LEAVES_ITS_FOLDER.search(written if isinstance(written, str) else " ".join(written)):
-            # Paths from the working folder lead nowhere from another one, and nowhere from a link.
+        before, after, path_has_to_be = around
+        lines = [self.relative.written(line, "") for line in (*(real.shell.commands if real.shell else ()), *checks)]
+        folders = [self.relative.written(path, "") for path in real.folders]
+        if None in lines or None in folders:
             return None
-        line, several = shell_line(written)
+        if real.command is not None:
+            found = self._command_line(node_class, real, working)
+            if found is None:
+                return None
+            line, in_full, has_to_be = found
+            path_has_to_be = max(path_has_to_be, has_to_be)
+            lines.insert(0, line)
+            after = [*after, *(str(line) for line in lines[1:])]
+            lines = lines[:1]
+        else:
+            in_full = False
+        # The parents come with the deepest ones.
+        deepest = [path for path in folders if not any(str(other).startswith(f"{path}/") for other in folders)]
+        whole = [
+            f"mkdir -p {shlex.join(map(str, deepest))}",
+            *(["here=$PWD"] if in_full or any('"$here"' in line for line in before) else []),
+            *([FOLDER_TESTS[path_has_to_be]] if path_has_to_be != ANY_PATH else []),
+            *before, *map(str, lines), *after,
+        ]
+        line = " && ".join(whole)
+        return None if REDACTED in line or "\n" in line else line
+
+    def _inline_checks(self, node: dict[str, Any], handed_on: Mapping[str, Any]) -> list[str] | None:
+        """What the person had checked about the results of the step, as lines of a shell, None when it takes Python."""
+        lines: list[str] = []
+        for output, rule in inline_output_validation_rules(node).items():
+            # The step that checks files knows how a shell can.
+            found = self.registry.get("data_validator").CHECKS_IN_A_SHELL(rule, handed_on.get(output))
+            if found is None:
+                return None
+            lines += found
+        return lines
+
+    def _command_line(
+        self, node_class: type[CommandNode], real: RealCommand, working: str
+    ) -> tuple[str, bool, int] | None:
+        """The tool itself in its folder; whether its paths start from the root of the disk, and what that path has to be."""
+        command = real.command
+        words = " ".join(command) if isinstance(command, list) else str(command)
+        if _MAKES_A_LINK.search(words):
+            return None  # It leads nowhere once the folder is moved.
+        # A path the class asked for from the root of the disk has a reason. Another folder is no place for a path from here.
+        in_full = (real.in_full or _LEAVES_ITS_FOLDER.search(words) is not None) and self.scratch.name in words
+        has_to_be = ANY_PATH
+        if in_full:
+            in_bash = isinstance(command, str)
+            pieces = [self.relative.in_full(word, read_by_a_shell=in_bash) for word in ([command] if in_bash else command or [])]
+            if None in pieces:
+                return None
+            has_to_be = max(piece[1] for piece in pieces if piece is not None)
+            line = " ".join(piece[0] for piece in pieces if piece is not None)
+            line, several = f"bash -c {line}" if in_bash else line, False
+        else:
+            written = self._written(command or "", working)
+            if not written:
+                return None
+            line, several = shell_line(written)
         redirections = []
-        target: str | None
         for index, operator in ((node_class.STDOUT_OUTPUT_INDEX, ">"), (node_class.STDERR_OUTPUT_INDEX, "2>")):
             if index is None:
                 continue
-            if isinstance(index, bool) or not 0 <= index < len(planned):
+            if isinstance(index, bool) or not 0 <= index < len(real.planned):
                 return None
-            target = self.relative.written(planned[index].as_posix(), working)
+            target = self.relative.written(real.planned[index].as_posix(), working)
             if target is None:
                 return None
             redirections.append(f" {operator} {shlex.quote(target)}")
@@ -1080,16 +1412,7 @@ class _Export:
             if value is None or not re.fullmatch(r"[A-Za-z_]\w*", name):
                 return None
             settings.append(f"export {name}={shlex.quote(value)} && ")
-        made = [self.relative.written(path.as_posix(), "") for path in folders]
-        # The parents come with the deepest ones.
-        deepest = [path for path in made if path and not any(other and other.startswith(f"{path}/") for other in made)]
-        results = [self.relative.written(path.as_posix(), "") for path in planned]
-        if None in results:
-            return None
-        checks = "".join(f" && test -e {shlex.quote(str(path))}" for path in dict.fromkeys(results))
-        return (
-            f"mkdir -p {shlex.join(deepest)} && (cd {shlex.quote(working)} && {''.join(settings)}{line}){checks}"
-        )
+        return f"(cd {shlex.quote(working)} && {''.join(settings)}{line})", in_full, has_to_be
 
     def _output_path(self, value: Any, step_dir: Path) -> str | list[str] | None:
         if isinstance(value, (list, tuple)):
@@ -1131,9 +1454,8 @@ class _Export:
 
     def _files_of(self, node_id: str, reads: list[str]) -> tuple[str, ...]:
         """The person's files the step reads: those its own part of the workflow names, and those handed on to it."""
-        part = json.dumps(
-            bind_workflow_parameters(self._part(node_id), self.plan.workflow_parameters), ensure_ascii=False, default=str
-        )
+        as_read = [self.as_read.get(str(node.get("id")), node) for node in self._part(node_id)]
+        part = json.dumps(bind_workflow_parameters(as_read, self.plan.workflow_parameters), ensure_ascii=False, default=str)
         named = {path for node in self._part(node_id) for path in self.files.read_by.get(self.ids.get(str(node.get("id")), ""), ())}
         found = {
             path: None for path, kind in self.files.found
@@ -1162,8 +1484,12 @@ class _Export:
     def _step(self, node_id: str, node: dict[str, Any], node_class: Any, known: _Known) -> PortableStep:
         step_id = self.ids[node_id]
         part = self._part(node_id)
+        packages = (*self._packages(node_id, part), *known.more_packages)
+        if not packages and any(name in ("python", "python3") for name, _custom in self._programs(part)):
+            packages = ("python",)
         ui = node.get("ui")
         title = ui.get("title") if isinstance(ui, dict) else ""
+        label = str(title or getattr(node_class, "DISPLAY_NAME", "") or node.get("type") or node_id)
         classes = [node_class_for(self.registry, inner) for inner in nodes_at_every_level({"nodes": part})]
         command = known.command if known.tool else (
             '"${BIONODULO_PYTHON:-python}" -m bionodulo.converter.run_step '
@@ -1172,15 +1498,17 @@ class _Export:
         return PortableStep(
             id=step_id,
             node_id=node_id,
-            label=" ".join(str(title or getattr(node_class, "DISPLAY_NAME", "") or node.get("type") or node_id).split()),
+            # The plan is made in the scratch folder, which has another name each time.
+            label=one_line(label.replace(self.scratch.as_posix(), ".")) or step_id,
             kind="tool" if known.tool else "engine",
             command=command,
             shown="" if known.tool else known.shown,
             after=known.after,
             files=known.files,
+            beside=self._beside(part, known.files),
             folder=f"results/{step_id}",
             outputs=known.outputs or {str(name): None for name in self._ports(node, node_class)},
-            packages=self._packages(node_id, part),
+            packages=packages,
             needs_bionodulo=not known.tool,
             threads=known.threads,
             memory_mb=None,
@@ -1193,6 +1521,25 @@ class _Export:
         if is_subgraph_node(node):
             return [port["name"] for port in subgraph_ports((node.get("params") or {}).get("output_ports"))]
         return list(getattr(node_class, "RETURN_NAMES", ()) or ())
+
+    def _beside(self, part: list[dict[str, Any]], files: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
+        """The endings of what the nodes of a step look for beside each of *files*."""
+        linked = {(edge_target(edge), edge_target_port(edge)) for edge in self.plan.edges}
+        single = [path for path in files if (path, "file") in self.files.found]
+        found: dict[str, dict[str, None]] = {}
+        for node in nodes_at_every_level({"nodes": part}):
+            for name, endings in _endings_beside(node_class_for(self.registry, node)).items():
+                typed = json.dumps(
+                    bind_workflow_parameters(_typed_value(node, name), self.plan.workflow_parameters), ensure_ascii=False
+                )
+                named = [path for path in single if _names(typed, path)]
+                # A link may bring any of the files the step reads.
+                for path in single if not named or (str(node.get("id")), name) in linked else named:
+                    found.setdefault(path, {}).update(dict.fromkeys(
+                        # What the workflow names goes along anyway, and a pattern has brought the folder.
+                        ending for ending in endings if "*" not in ending and names_beside(path, [ending])[0] not in files
+                    ))
+        return {path: tuple(endings) for path, endings in found.items() if endings}
 
     def _needs_gpu(self, node: dict[str, Any], top: bool) -> bool:
         return bool(getattr(node_class_for(self.registry, node), "REQUIRES_GPU", False)) and not explicit_dorado_cpu_mode(
@@ -1287,7 +1634,8 @@ class _Export:
             **({"secrets": self.secrets.entries} if self.secrets.entries else {}),
             **({"stored_keys": stored_keys} if stored_keys else {}),
         }
-        name = " ".join(str(self.workflow.get("name") or "").split()) or "BioNodulo workflow"
+        name = one_line(str(self.workflow.get("name") or "")) or "BioNodulo workflow"
+        tools = any(not step.needs_bionodulo for step in steps)
         return PortablePipeline(
             name=name,
             slug=_ascii(name, "_").lower()[:60].strip("_") or "workflow",
@@ -1297,32 +1645,48 @@ class _Export:
             support=self.support,
             secrets=secrets,
             notes=tuple(dict.fromkeys([*self._plain_notes(steps, files), *self.notes])),
+            without_a_command=tuple(
+                step.id for step in steps if step.needs_bionodulo and not step.shown and self._starts_a_tool(step)
+            ),
+            repeated=tuple(step.id for step in steps if tools and self._class_has(step, "RETRY_ON_OPTIONS")),
             package_spec=_package_spec(),
+        )
+
+    def _class_has(self, step: PortableStep, name: str) -> bool:
+        return hasattr(node_class_for(self.registry, self.plan.nodes[step.node_id]), name)
+
+    def _starts_a_tool(self, step: PortableStep) -> bool:
+        return any(
+            getattr(node_class_for(self.registry, node), "REQUIRES_EXTERNAL_TOOLS", False)
+            for node in nodes_at_every_level({"nodes": self._part(step.node_id)})
         )
 
     def _stored_outputs(self, node_id: str) -> dict[str, Any]:
         """The outputs of a tool step as the steps behind it read them (:class:`~bionodulo.converter.run_step.Places`)."""
         start = f"{self.scratch.as_posix()}/"
-        return in_every_text(
-            self.node_outputs[node_id], lambda text: f"./{text[len(start):]}" if text.startswith(start) else text
-        )
+
+        def stored(text: str) -> Any:
+            if text.startswith(start):
+                return f"./{text[len(start):]}"
+            return {"$text": [text]} if text.startswith("./") else text.replace(self.scratch.as_posix(), FOLDER)
+
+        return in_every_text(self.node_outputs[node_id], stored)
 
     def _plain_notes(self, steps: list[PortableStep], files: tuple[PortableFile, ...]) -> Iterator[str]:
-        for entry in files:
-            if entry.kind == "url":
-                continue
-            if entry.path in self.support or any(name.startswith(f"{entry.path}/") for name in self.support):
-                continue
-            renamed = "" if entry.original == entry.path else f" (in the workflow: {entry.original})"
-            reader = f"step {entry.step} reads it" if entry.step else "a parameter of the workflow names it"
-            yield f"Put the {entry.kind} {entry.path}{renamed} beside the pipeline: {reader}."
-        downloads = [entry for entry in files if entry.kind == "url"]
-        if downloads:
-            yield "These steps download their data themselves and need the internet: " + ", ".join(
-                dict.fromkeys(entry.step for entry in downloads)
+        downloads = {entry.step for entry in files if entry.kind == "url"}
+        online = {step.id: self._services(step) for step in steps}
+        if downloads or any(online.values()):
+            yield "These steps need the internet where they run: " + ", ".join(
+                f"`{step.id}`" + (f" ({', '.join(map(plain, online[step.id]))})" if online[step.id] else "")
+                for step in steps if step.id in downloads or online[step.id]
             ) + "."
+        if any(step.id in downloads and not step.needs_bionodulo for step in steps):
+            yield (
+                "A tool step downloads with curl, which also follows a redirect to an address inside your own network. "
+                "BioNodulo refuses such an address."
+            )
         for secret in self.secrets.entries:
-            yield f"Set the environment variable {secret['variable']} to the credential for {secret['what']}. It is in no file."
+            yield f"Set the environment variable `{secret['variable']}` to the credential for {code(secret['what'])}. It is in no file."
         for step_id in sorted(self.runs_others):
             # Only BioNodulo has the workflows that are saved in it, and the export looks into none.
             yield (
@@ -1332,39 +1696,40 @@ class _Export:
             )
         for (step_id, port), text in self.doubtful.items():
             yield (
-                f"The setting {port} of step {step_id} holds '{text}'. If that names files, the step will not find them: "
+                f"The setting {code(port)} of step `{step_id}` holds {code(text)}. If that names files, the step will not find them: "
                 "bring them into the workflow with an input step and export again."
             )
         for (step_id, port), text in self.file_by_name.items():
             yield (
-                f"The setting {port} of step {step_id} holds '{text}', perhaps the name of a file. A pipeline program that "
+                f"The setting {code(port)} of step `{step_id}` holds {code(text)}, perhaps the name of a file. A pipeline program that "
                 "runs each step in a folder of its own does not bring it: use a file input for it."
             )
         for step_id, port in self.may_name_a_place:
             yield (
-                f"The setting {port} of step {step_id} holds a text that may name a place of the computer the workflow was "
+                f"The setting {code(port)} of step `{step_id}` holds a text that may name a place of the computer the workflow was "
                 "made on. It was left as it is: look whether it has to change."
             )
         for step in steps:
-            programs = self._programs_to_install(step)
-            if programs:
-                yield (
-                    f"Step {step.id} starts {', '.join(programs)}, which no conda package brings: install it yourself and "
-                    "put it on the PATH."
-                )
-        keeps = [step.id for step in steps if hasattr(node_class_for(self.registry, self.plan.nodes[step.node_id]), "_cache_dir")]
+            # A package of the step brings its program.
+            programs = [] if step.packages else self._programs(self._part(step.node_id))
+            for why, own in (("the step does not say which package brings it", True), ("no conda package brings it", False)):
+                names = [f"`{name}`" for name, custom in programs if custom is own]
+                if names:
+                    yield f"Step `{step.id}` starts {', '.join(names)}, and {why}: install it yourself and put it on the PATH."
+        keeps = [step.id for step in steps if self._class_has(step, "_cache_dir")]
         if keeps:
             yield (
                 f"Cache Control and Memoize keep nothing from one run of the pipeline to the next, and know only what the "
                 f"steps before them have stored: {', '.join(keeps)}."
             )
         for variable, name in self._stored_key_pairs():
-            yield f"Set the environment variable {variable} to the key that BioNodulo keeps under the name {name}."
-        beside = {
-            step.id: names for step in steps for names in [self._reads_beside(step.node_id)] if names and step.files
-        }
-        for step_id, endings in beside.items():
-            yield f"Step {step_id} also reads files beside its inputs when they are there: put them in the same folder ({endings})."
+            yield f"Set the environment variable `{variable}` to the key that BioNodulo keeps under the name {code(name)}."
+        for step in steps:
+            for path, endings in step.beside.items():
+                yield (
+                    f"Step `{step.id}` looks for an index or the like beside {code(path)}. Put what you have of these there "
+                    f"too: {', '.join(map(code, names_beside(path, endings)))}."
+                )
         bypassed = [self.ids[node_id] for node_id, node in self.plan.nodes.items() if node_flag(node, "bypassed")]
         if bypassed:
             yield f"Bypassed steps are left out and pass their input on, as in BioNodulo: {', '.join(bypassed)}."
@@ -1376,33 +1741,47 @@ class _Export:
                 "The steps that call bionodulo.converter.run_step are run by the engine of BioNodulo, which decides, "
                 "checks and skips exactly as in the app. Tool steps run without it."
             )
+        if any(not step.needs_bionodulo for step in steps):
+            yield (
+                "A tool step stops the pipeline when a file it needs or makes is missing or empty. What BioNodulo checks "
+                "besides, about what a file holds, is not part of it where that takes more than a few words of a shell."
+            )
 
-    def _programs_to_install(self, step: PortableStep) -> list[str]:
-        """The programs a step starts and no package of the export brings."""
+    def _services(self, step: PortableStep) -> list[str]:
+        """Who the nodes of *step* ask over the internet, whatever addresses their settings name."""
         found: dict[str, None] = {}
         for node in nodes_at_every_level({"nodes": self._part(step.node_id)}):
             node_class = node_class_for(self.registry, node)
-            if (
-                step.packages or not getattr(node_class, "REQUIRES_EXTERNAL_TOOLS", False)
-                or external_binary.spec_for(node_class) is not None
-            ):
+            service = getattr(node_class, "ONLINE_SERVICE", "")
+            if getattr(node_class, "SOURCE_KEYS", None) and str(_typed_value(node, "source") or "").strip().lower() == "ncbi":
+                service = "NCBI"
+            if service:
+                found[str(service)] = None
+        return list(found)
+
+    def _programs(self, part: list[dict[str, Any]]) -> list[tuple[str, bool]]:
+        """The programs that the nodes of a step start, without those of every computer; True for one of a custom step."""
+        found: dict[str, bool] = {}
+        for node in nodes_at_every_level({"nodes": part}):
+            node_class = node_class_for(self.registry, node)
+            if not getattr(node_class, "REQUIRES_EXTERNAL_TOOLS", False) or external_binary.spec_for(node_class) is not None:
                 continue
             named = list(getattr(node_class, "REQUIRED_EXECUTABLES", None) or ())
             written = getattr(node_class, "COMMAND", None)
             if not named and is_custom_step(node_class) and isinstance(written, (list, tuple)) and written:
                 named = [str(written[0])]
-            found.update(dict.fromkeys(name for name in map(str, named) if re.fullmatch(r"[\w.+-]+", name)))
-        return [name for name in found if name not in _ON_EVERY_COMPUTER]
+            for name in map(str, named):
+                if re.fullmatch(r"[\w.+-]+", name) and name not in _ON_EVERY_COMPUTER:
+                    found.setdefault(name, is_custom_step(node_class))
+        return list(found.items())
 
     def _stored_key_pairs(self) -> Iterator[tuple[str, str]]:
-        for name in dict.fromkeys(_stored_keys_named(self.workflow)):
-            yield f"BIONODULO_API_SECRETS__{_ascii(name, '_').upper()}", name
-
-    def _reads_beside(self, node_id: str) -> str:
-        beside = getattr(node_class_for(self.registry, self.plan.nodes[node_id]), "FILES_BESIDE", None) or {}
-        return ", ".join(dict.fromkeys(ending for endings in beside.values() for ending in (
-            (endings,) if isinstance(endings, str) else endings
-        )))
+        """A variable for each key that BioNodulo keeps, also for names that differ only in signs no variable holds."""
+        variables = {name: _ascii(name, "_").upper() for name in _stored_keys_named(self.workflow)}
+        for name, variable in variables.items():
+            if not variable or list(variables.values()).count(variable) > 1:
+                variable = f"{variable or 'KEY'}_{hashlib.sha256(name.encode('utf-8', 'surrogatepass')).hexdigest()[:8].upper()}"
+            yield f"BIONODULO_API_SECRETS__{variable}", name
 
 
 _NUMBERS = frozenset({"INT", "FLOAT", "BOOLEAN"})
@@ -1412,11 +1791,12 @@ _ON_EVERY_COMPUTER = frozenset({
     "awk", "bash", "cat", "cp", "cut", "echo", "env", "grep", "gzip", "head", "ln", "mkdir", "mv", "paste", "printf", "sed",
     "sh", "sort", "tail", "tar", "tee", "touch", "tr", "uniq", "wc",
 })
-# A command that changes its folder, makes a link or names a file by an address needs paths from the root of the disk.
+# A command that changes its folder, or names a file by an address, needs paths from the root of the disk.
 _LEAVES_ITS_FOLDER = re.compile(
-    r"(?<![\w.-])(?:cd|pushd|ln)\s|\b(?:chdir|setwd|symlink|symlink_to)\b|--chdir\b|(?<!\w)file:[./]"
+    r"(?<![\w.-])(?:cd|pushd)\s|\b(?:chdir|setwd)\b|--chdir\b|(?<!\w)file:[./]"
     r"|(?<![\w.-])(?:env|git|g?make|ninja|tar)\s(?:[^|;&]*\s)?(?:-\w*C|--directory)"
 )
+_MAKES_A_LINK = re.compile(r"(?<![\w.-])ln\s|\b(?:symlink|symlink_to)\b")
 
 
 def _levels(workflow: Any) -> Iterator[dict[str, Any]]:
@@ -1441,10 +1821,6 @@ def _with_level(part: list[dict[str, Any]]) -> Iterator[tuple[dict[str, Any], bo
     top = {id(node) for node in part}
     for node in nodes_at_every_level({"nodes": part}):
         yield node, id(node) in top
-
-
-def _overrides(node_class: type[CommandNode], hook: str) -> bool:
-    return getattr(getattr(node_class, hook), "__func__", None) is not getattr(getattr(CommandNode, hook), "__func__", None)
 
 
 def _count(value: Any) -> int:
@@ -1521,5 +1897,6 @@ def _stored_keys_named(workflow: dict[str, Any]) -> list[str]:
 
 
 __all__ = [
-    "PortableError", "PortableFile", "PortablePipeline", "PortableStep", "portable_pipeline", "step_ids", "without_plan",
+    "PortableError", "PortableFile", "PortablePipeline", "PortableStep", "names_beside", "portable_pipeline", "step_ids",
+    "without_plan",
 ]

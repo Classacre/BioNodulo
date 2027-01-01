@@ -6,9 +6,11 @@ import math
 import operator
 import random
 import uuid
+from pathlib import Path
 from typing import Any, Callable
 
 from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.in_shell import ShellStep
 
 
 BIONODULO_SOURCE_COMMIT = "a32a426c03ce4c925bf7dcdbd2cf08fbdedd55e9"
@@ -34,6 +36,23 @@ class UtilityPrimitiveContract(BaseNode):
     RUNTIME_GIT_COMMIT = CPYTHON_SOURCE_COMMIT
     RUNTIME_SOURCE_URL = f"https://github.com/python/cpython/tree/{CPYTHON_SOURCE_COMMIT}/Lib"
     EXIT_SEMANTICS = "Invalid values raise; successful runs return deterministic typed values."
+
+    @classmethod
+    def value_of(cls, inputs: dict[str, Any]) -> tuple[Any, ...]:
+        """What the step hands on, made from its *inputs* alone."""
+        raise NotImplementedError
+
+    async def run(self, **kwargs: Any) -> tuple[Any, ...]:
+        return self.value_of(kwargs)
+
+    @classmethod
+    def OUTPUTS_BEFORE_THE_RUN(cls, inputs: dict[str, Any], step_dir: Path) -> dict[str, Any] | None:
+        return dict(zip(cls.RETURN_NAMES, cls.value_of(inputs)))
+
+    @classmethod
+    def IN_A_SHELL(cls, inputs: dict[str, Any], step_dir: Path) -> ShellStep | None:
+        # The value stands in the commands of the steps that take it.
+        return ShellStep()
 
 
 def _to_int(value: Any, name: str) -> int:
@@ -95,8 +114,9 @@ class StringPrimitiveNode(UtilityPrimitiveContract):
             "hidden": {},
         }
 
-    async def run(self, **kwargs: Any) -> tuple[str]:
-        return (str(kwargs.get("value", "")),)
+    @classmethod
+    def value_of(cls, inputs: dict[str, Any]) -> tuple[str]:
+        return (str(inputs.get("value", "")),)
 
 
 class IntegerPrimitiveNode(UtilityPrimitiveContract):
@@ -130,8 +150,9 @@ class IntegerPrimitiveNode(UtilityPrimitiveContract):
             "hidden": {},
         }
 
-    async def run(self, **kwargs: Any) -> tuple[int]:
-        value = _to_int(kwargs.get("value", 0), "value")
+    @classmethod
+    def value_of(cls, inputs: dict[str, Any]) -> tuple[int]:
+        value = _to_int(inputs.get("value", 0), "value")
         if not -2_147_483_648 <= value <= 2_147_483_647:
             raise ValueError("value must be between -2147483648 and 2147483647")
         return (value,)
@@ -168,8 +189,9 @@ class FloatPrimitiveNode(UtilityPrimitiveContract):
             "hidden": {},
         }
 
-    async def run(self, **kwargs: Any) -> tuple[float]:
-        value = _to_finite_float(kwargs.get("value", 0.0), "value")
+    @classmethod
+    def value_of(cls, inputs: dict[str, Any]) -> tuple[float]:
+        value = _to_finite_float(inputs.get("value", 0.0), "value")
         if not -1e12 <= value <= 1e12:
             raise ValueError("value must be between -1e12 and 1e12")
         return (value,)
@@ -205,8 +227,9 @@ class BooleanPrimitiveNode(UtilityPrimitiveContract):
             "hidden": {},
         }
 
-    async def run(self, **kwargs: Any) -> tuple[bool]:
-        return (_to_bool(kwargs.get("value", False)),)
+    @classmethod
+    def value_of(cls, inputs: dict[str, Any]) -> tuple[bool]:
+        return (_to_bool(inputs.get("value", False)),)
 
 
 class MathNode(UtilityPrimitiveContract):
@@ -247,25 +270,26 @@ class MathNode(UtilityPrimitiveContract):
             "hidden": {},
         }
 
-    async def run(self, **kwargs: Any) -> tuple[float, int]:
-        operation = str(kwargs.get("operation", "add"))
-        if operation not in self._OPS:
+    @classmethod
+    def value_of(cls, inputs: dict[str, Any]) -> tuple[float, int]:
+        operation = str(inputs.get("operation", "add"))
+        if operation not in cls._OPS:
             raise ValueError(f"Unsupported math operation: {operation}")
 
-        a = _to_finite_float(kwargs.get("a", 0.0), "a")
-        b = _to_finite_float(kwargs.get("b", 0.0), "b")
+        a = _to_finite_float(inputs.get("a", 0.0), "a")
+        b = _to_finite_float(inputs.get("b", 0.0), "b")
         if operation == "divide" and b == 0:
             raise ValueError("Division by zero")
         if operation == "modulo" and b == 0:
             raise ValueError("Modulo by zero")
 
         try:
-            result = float(self._OPS[operation](a, b))
+            result = float(cls._OPS[operation](a, b))
         except (OverflowError, TypeError, ValueError, ZeroDivisionError) as exc:
             raise ValueError(f"Math operation '{operation}' did not produce a finite real result") from exc
         if not math.isfinite(result):
             raise ValueError(f"Math operation '{operation}' did not produce a finite real result")
-        output_type = str(kwargs.get("output_type", "auto") or "auto")
+        output_type = str(inputs.get("output_type", "auto") or "auto")
         if output_type == "int":
             result = float(int(result))
         elif output_type not in {"auto", "float"}:
@@ -306,13 +330,14 @@ class CompareNode(UtilityPrimitiveContract):
             "hidden": {},
         }
 
-    async def run(self, **kwargs: Any) -> tuple[bool]:
-        operation = str(kwargs.get("operation", "=="))
-        if operation not in self._OPS:
+    @classmethod
+    def value_of(cls, inputs: dict[str, Any]) -> tuple[bool]:
+        operation = str(inputs.get("operation", "=="))
+        if operation not in cls._OPS:
             raise ValueError(f"Unsupported comparison operation: {operation}")
-        a = _to_finite_float(kwargs.get("a", 0.0), "a")
-        b = _to_finite_float(kwargs.get("b", 0.0), "b")
-        return (bool(self._OPS[operation](a, b)),)
+        a = _to_finite_float(inputs.get("a", 0.0), "a")
+        b = _to_finite_float(inputs.get("b", 0.0), "b")
+        return (bool(cls._OPS[operation](a, b)),)
 
 
 class ConstantsNode(UtilityPrimitiveContract):
@@ -362,11 +387,12 @@ class ConstantsNode(UtilityPrimitiveContract):
             "hidden": {},
         }
 
-    async def run(self, **kwargs: Any) -> tuple[float, int, str]:
-        name = str(kwargs.get("constant", "PI"))
-        if name not in self._CONSTANTS:
+    @classmethod
+    def value_of(cls, inputs: dict[str, Any]) -> tuple[float, int, str]:
+        name = str(inputs.get("constant", "PI"))
+        if name not in cls._CONSTANTS:
             raise ValueError(f"Unsupported constant: {name}")
-        value = self._CONSTANTS[name]
+        value = cls._CONSTANTS[name]
         return (float(value), int(value), name)
 
 
@@ -409,18 +435,24 @@ class SeedNode(UtilityPrimitiveContract):
             return uuid.uuid4().hex[:16]
         return super().IS_CHANGED(inputs)
 
-    async def run(self, **kwargs: Any) -> tuple[int]:
-        mode = str(kwargs.get("mode", "fixed"))
+    @classmethod
+    def OUTPUTS_BEFORE_THE_RUN(cls, inputs: dict[str, Any], step_dir: Path) -> dict[str, Any] | None:
+        # A random number is another one in each run.
+        return super().OUTPUTS_BEFORE_THE_RUN(inputs, step_dir) if str(inputs.get("mode", "fixed")) == "fixed" else None
+
+    @classmethod
+    def value_of(cls, inputs: dict[str, Any]) -> tuple[int]:
+        mode = str(inputs.get("mode", "fixed"))
         if mode not in {"fixed", "random"}:
             raise ValueError(f"Unsupported seed mode: {mode}")
         base_seed = (
             random.randint(0, 2_147_483_647)
             if mode == "random"
-            else _to_int(kwargs.get("seed", 42), "seed")
+            else _to_int(inputs.get("seed", 42), "seed")
         )
         if not 0 <= base_seed <= 2_147_483_647:
             raise ValueError("seed must be between 0 and 2147483647")
-        increment = _to_int(kwargs.get("increment", 0), "increment")
+        increment = _to_int(inputs.get("increment", 0), "increment")
         return ((base_seed + increment) % 2_147_483_648,)
 
 
@@ -457,10 +489,11 @@ class RangeListNode(UtilityPrimitiveContract):
             "hidden": {},
         }
 
-    async def run(self, **kwargs: Any) -> tuple[str, int]:
-        start = _to_int(kwargs.get("start", 0), "start")
-        stop = _to_int(kwargs.get("stop", 10), "stop")
-        step = _to_int(kwargs.get("step", 1), "step")
+    @classmethod
+    def value_of(cls, inputs: dict[str, Any]) -> tuple[str, int]:
+        start = _to_int(inputs.get("start", 0), "start")
+        stop = _to_int(inputs.get("stop", 10), "stop")
+        step = _to_int(inputs.get("step", 1), "step")
         if step == 0:
             raise ValueError("step cannot be zero")
         values_range = range(start, stop, step)

@@ -5,8 +5,9 @@ from __future__ import annotations
 import html
 import json
 import math
+import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from .adapter import (
     MISSING_HEADING,
@@ -84,6 +85,69 @@ def _flagstat_count(line: str) -> float:
 def _ordered_flagstat(metrics: dict[str, str]) -> dict[str, str]:
     order = ("Total Reads", "Primary mapped %", "Mapped %", "Properly Paired")
     return {key: metrics[key] for key in order if key in metrics}
+
+
+class _FastQCReport(NamedTuple):
+    """What FastQC says of one file of reads."""
+
+    file: str
+    sequences: str
+    gc: str
+    checks: dict[str, str]
+    """Name of each check -> PASS, WARN or FAIL."""
+
+
+# The numbers stand at the top of fastqc_data.txt. A report may come from anybody, so no more is unpacked.
+_REPORT_HEAD_BYTES = 64 * 1024
+
+
+def _fastqc_reports(folder: Path) -> list[_FastQCReport]:
+    """The reports in a FastQC folder, each from its ZIP, or from the folder that FastQC unpacked when that is all there is."""
+    packed = sorted(folder.glob("*_fastqc.zip"))
+    unpacked = [path for path in sorted(folder.glob("*_fastqc")) if path.is_dir() and path.with_name(f"{path.name}.zip") not in packed]
+    return [_fastqc_report(path) for path in sorted([*packed, *unpacked], key=lambda path: path.name.rpartition("_fastqc")[0])]
+
+
+def _fastqc_report(path: Path) -> _FastQCReport:
+    def text(name: str) -> str:
+        if path.is_dir():
+            with (path / name).open("rb") as handle:
+                return handle.read(_REPORT_HEAD_BYTES).decode("utf-8", "replace")
+        with zipfile.ZipFile(path) as archive, archive.open(f"{path.stem}/{name}") as member:
+            return member.read(_REPORT_HEAD_BYTES).decode("utf-8", "replace")
+
+    try:
+        data, summary = text("fastqc_data.txt"), text("summary.txt")
+    except (OSError, KeyError, zipfile.BadZipFile) as exc:
+        raise ValueError(f"Not a complete FastQC report: {path}") from exc
+    basic = dict(line.split("\t", 1) for line in data.split(">>END_MODULE", 1)[0].splitlines() if "\t" in line)
+    if "Total Sequences" not in basic:
+        raise ValueError(f"The FastQC report names no number of sequences: {path}")
+    checks = {}
+    for line in summary.splitlines():
+        result, _, rest = line.partition("\t")
+        if rest:
+            checks[rest.split("\t", 1)[0]] = result
+    return _FastQCReport(
+        basic.get("Filename", path.stem.removesuffix("_fastqc")), basic["Total Sequences"].strip(), basic.get("%GC", "").strip(), checks,
+    )
+
+
+def _fastqc_section(reports: list[_FastQCReport]) -> str:
+    def named(report: _FastQCReport, result: str) -> str:
+        return html.escape(", ".join(name for name, found in report.checks.items() if found == result)) or "none"
+
+    rows = "".join(
+        f"<tr><td>{html.escape(report.file)}</td><td>{html.escape(report.sequences)}</td><td>{html.escape(report.gc)}</td>"
+        f"<td>{sum(found == 'PASS' for found in report.checks.values())} of {len(report.checks)}</td>"
+        f"<td>{named(report, 'WARN')}</td><td>{named(report, 'FAIL')}</td></tr>"
+        for report in reports
+    )
+    return (
+        '<section class="dashboard-panel"><h2>FastQC</h2><table class="fastqc-table"><thead><tr><th>File</th>'
+        "<th>Sequences</th><th>GC %</th><th>Checks passed</th><th>Warnings</th><th>Failed</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table></section>"
+    )
 
 
 def _parse_variant_metrics(path: Path) -> dict[str, str]:
@@ -168,9 +232,9 @@ class QCDashboardNode(ReportingNode):
     """Render common QC metrics with strict JSON and coverage parsing."""
 
     NODE_ID = "qc_dashboard"
-    CACHE_VERSION = "1.0.0-flagstat"
+    CACHE_VERSION = "1.1.0-fastqc"
     DISPLAY_NAME = "QC Dashboard"
-    DESCRIPTION = "Generate QC dashboards from alignment, variant, coverage, and custom statistics."
+    DESCRIPTION = "Generate QC dashboards from FastQC reports and alignment, variant, coverage, and custom statistics."
     SEARCH_ALIASES = [
         "qc dashboard",
         "quality control",
@@ -196,7 +260,7 @@ class QCDashboardNode(ReportingNode):
                     {
                         "default": "",
                         "advanced": True,
-                        "description": "Listed under Input Sources by name; no metric is read from it",
+                        "description": "Folder of FastQC reports: sequences, GC content and checks of each file are shown",
                     },
                 ),
                 "alignment_stats": (
@@ -255,6 +319,7 @@ class QCDashboardNode(ReportingNode):
         variant_stats = _optional_path(kwargs.get("variant_stats", ""), label="Variant stats")
         coverage_stats = _optional_path(kwargs.get("coverage_stats", ""), label="Coverage stats")
 
+        fastqc_reports = _fastqc_reports(fastqc_dir) if fastqc_dir is not None else []
         metrics: dict[str, str] = {}
         if alignment_stats is not None:
             metrics.update(_parse_flagstat_metrics(alignment_stats))
@@ -273,7 +338,8 @@ class QCDashboardNode(ReportingNode):
             "</article>"
             for key, value in metrics.items()
         )
-        if not metric_cards:
+        fastqc_section = _fastqc_section(fastqc_reports) if fastqc_reports else ""
+        if not metric_cards and not fastqc_section:
             metric_cards = '<p class="empty-state">No summary metrics were available for this run.</p>'
 
         coverage_section = ""
@@ -319,6 +385,7 @@ class QCDashboardNode(ReportingNode):
             if missing
             else ""
         )
+        metrics_row = f'<section class="metrics-row">{metric_cards}</section>' if metric_cards else ""
         document = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -344,14 +411,17 @@ h2 {{ margin: 0 0 14px; font-size: 18px; }}
 .coverage-track {{ height: 14px; background: {tokens["bg"]}; border: 1px solid {tokens["border"]}; border-radius: 999px; overflow: hidden; }}
 .coverage-bar {{ display: block; height: 100%; background: {tokens["accent"]}; }}
 .coverage-depth, .coverage-count {{ color: {tokens["muted"]}; }}
+.fastqc-table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
+.fastqc-table th, .fastqc-table td {{ text-align: left; vertical-align: top; padding: 6px 10px 6px 0; border-bottom: 1px solid {tokens["border"]}; }}
+.fastqc-table td:first-child {{ overflow-wrap: anywhere; min-width: 160px; }}
 ul {{ margin: 0; padding-left: 20px; }}
 </style>
 </head>
 <body>
 <main class="dashboard-container">
 <header><h1>{html.escape(title)}</h1><div class="subtitle">{html.escape(run_name)} | Generated by BioNodulo</div></header>
-{missing_section}<section class="metrics-row">{metric_cards}</section>
-{coverage_section}{sources_section}
+{missing_section}{metrics_row}
+{fastqc_section}{coverage_section}{sources_section}
 </main>
 </body>
 </html>

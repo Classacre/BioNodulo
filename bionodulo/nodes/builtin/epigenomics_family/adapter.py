@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, only_runs_its_command
 
 from .evidence import NODE_EVIDENCE
 
@@ -118,6 +118,7 @@ class SparseOutputEpigenomicsNode(EpigenomicsCommandNode):
     def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
         raise NotImplementedError
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         planned = await super().run(**kwargs)
         mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in planned])

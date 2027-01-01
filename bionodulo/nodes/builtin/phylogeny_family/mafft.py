@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.nodes.table_columns import UnpacksTablesNode
+from bionodulo.nodes.in_shell import left_out_in_a_shell
 
 from .adapter import PhylogenyCommandNode, path_value, validate_choice, validate_int
 
@@ -125,9 +126,10 @@ class MAFFTNode(UnpacksTablesNode, PhylogenyCommandNode):
             path_value(inputs["input"]),
         ]
 
-    async def run(self, **kwargs: Any) -> tuple[str, ...]:
-        result = await super().run(**kwargs)
-        alignment = Path(result[0])
+    @classmethod
+    @left_out_in_a_shell(None)
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        alignment = outputs[0]
         size = alignment.stat().st_size
         if size == 0:
             raise RuntimeError("MAFFT produced an empty stdout alignment")
@@ -135,4 +137,3 @@ class MAFFTNode(UnpacksTablesNode, PhylogenyCommandNode):
             prefix = handle.read(min(size, 4096))
         if not prefix.lstrip().startswith(b">"):
             raise RuntimeError("MAFFT stdout alignment is not FASTA")
-        return result

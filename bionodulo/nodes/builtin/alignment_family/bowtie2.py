@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.nodes.builtin._samtools_sort import sort_threads
+from bionodulo.nodes.command_node import only_runs_its_command
 
 from .adapter import stage_file
 from .bowtie2_adapter import BOWTIE2_SUFFIX_FAMILIES, Bowtie2CommandNode, bowtie2_source_urls
@@ -285,5 +286,6 @@ class Bowtie2Node(Bowtie2CommandNode):
         command.extend(bowtie)
         return command
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         return mapped_result(await super().run(**kwargs), self.__class__.MAP_PLANNED_OUTPUTS)

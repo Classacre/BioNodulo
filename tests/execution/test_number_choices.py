@@ -13,13 +13,12 @@ from typing import Any
 
 import pytest
 
-from bionodulo.converter.cwl_node_runner import _coerce_inputs
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.inputs import without_empty_numbers
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.command_node import CommandNode, render_command_for_run
 from bionodulo.workflow.validation import validate_workflow
-from tests.support.builtin_registry import builtin_node_class, shared_builtin_registry
+from tests.support.builtin_registry import shared_builtin_registry
 from tests.support.made_up_inputs import as_the_engine_gives_them, declared_inputs, made_up_inputs
 
 RULES = Path(__file__).resolve().parents[1] / "fixtures" / "node_library_rules.json"
@@ -155,11 +154,6 @@ def test_a_text_that_names_a_choice_is_that_number(name: str, text: str, number:
 def test_no_other_value_is_changed(name: str, value: Any) -> None:
     given = {name: value}
     assert without_empty_numbers(Quality, given) is given
-
-
-def test_the_cwl_runner_reads_a_choice_like_the_run() -> None:
-    flash = builtin_node_class("flash")
-    assert _coerce_inputs(flash, {"phred_offset": "64"}) == {"phred_offset": 64}
 
 
 @pytest.mark.asyncio

@@ -134,6 +134,17 @@ def test_bundled_template_data_is_not_used_beyond_the_allow_list() -> None:
     assert bundled <= ALLOWED_LOCAL_INPUTS
 
 
+def test_no_template_names_a_folder_of_the_computer_it_was_made_on() -> None:
+    place = re.compile(rb"(?<![A-Za-z0-9_])[A-Za-z]:(?:\\\\?|/)(?!/)\w+[\\/]|(?<![\w.:/])/(?:home|Users)/\w")
+    found = {
+        path.relative_to(ROOT).as_posix(): match.group()
+        for path in sorted(TEMPLATES.rglob("*")) if path.is_file() and path.suffix != ".png"
+        if (match := place.search(path.read_bytes()))
+    }
+
+    assert found == {}
+
+
 def test_retired_sources_are_not_reintroduced() -> None:
     serialized = "\n".join(json.dumps(template) for template in _templates())
     for retired in RETIRED_SOURCES:

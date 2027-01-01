@@ -37,11 +37,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from shlex import quote
 from typing import Any, ClassVar
 
+from bionodulo.core.credentials import REDACTED
 from bionodulo.core.downloads import BrokenDownload, announced_length, in_short, pieces
-from bionodulo.core.netguard import assert_safe_url
+from bionodulo.core.netguard import assert_safe_url, reads_as_public
 from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.in_shell import ShellStep, for_each, whole, whole_in_folder
 from bionodulo.nodes.packed_files import (
     is_whole,
     packed_files_in,
@@ -1013,6 +1016,15 @@ def _resolve_example_data_fallback(source: Any, context: Any) -> Path | None:
     return cache_dir / filename
 
 
+def _whole_in_a_shell(path: str, packages: dict[str, None]) -> str:
+    """The line that stops at the packed file *path* when it breaks off; *packages* gets what brings the program for that."""
+    for program, endings in {"bzip2": (".bz2", ".tbz2"), "xz": (".xz", ".txz")}.items():
+        if path.lower().endswith(endings):
+            packages[program] = None
+            return for_each([path], f'{program} -cd < "$file" > /dev/null', "breaks off or is damaged")
+    return whole([path])
+
+
 class CopyInputNode(CommandNode):
     """Shared copy behavior for workflow input nodes."""
 
@@ -1341,6 +1353,44 @@ class CopyInputNode(CommandNode):
             return None
         return cls._format_outputs([step_dir / str(name) for name in names])
 
+    @classmethod
+    def IN_A_SHELL(cls, inputs: dict[str, Any], step_dir: Path) -> ShellStep | None:
+        value = cls._source_value(inputs)
+        values = value if isinstance(value, (list, tuple)) else [value]
+        mode = str(inputs.get("source") or "auto").strip().lower()
+        names = [cls._name_brought_in(source, mode) for source in values]
+        if None in names or len({str(name).casefold() for name in names}) < len(names):
+            return None
+        lines: list[str] = []
+        packages: dict[str, None] = {}
+        for source, name in zip(map(str, values), names):
+            target = (step_dir / str(name)).as_posix()
+            if mode == "url" or (mode != "local" and _looks_like_url(source)):
+                # curl does not ask whether an address lies inside the person's network, as the run does.
+                if not _looks_like_url(source) or REDACTED in source or not reads_as_public(source):
+                    return None
+                lines += cls._download_in_a_shell(source, target)
+                packages["curl"] = None
+            elif not Path(source).is_absolute() and re.search(r"(?:^|[\\/])examples[\\/]+data[\\/]", source):
+                return None  # data that the app downloads or makes when it is not there
+            elif cls.EXPECTED_KIND == "directory":
+                lines += [for_each([source], 'test -d "$file"', "is missing or no folder"), whole_in_folder(source)]
+                lines.append(f"cp -RL {quote(source)} {quote(target)}")
+            else:
+                lines += [for_each([source], 'test -f "$file"', "is missing or no file"), _whole_in_a_shell(source, packages)]
+                lines.append(f"cp -L {quote(source)} {quote(target)}")
+        return ShellStep(tuple(lines), tuple(packages))
+
+    @classmethod
+    def _download_in_a_shell(cls, url: str, target: str) -> list[str]:
+        unpack = cls.DECOMPRESS_GZIP and _safe_filename(url).lower().endswith(".gz")
+        fetched = f"{target}.part"
+        # Without -g a bracket in the address would stand for several addresses.
+        get = f"curl -fsSLg --retry 2 -o {quote(fetched)} {quote(url)}"
+        if unpack:
+            return [get, f"gzip -dc < {quote(fetched)} > {quote(target)}", f"rm {quote(fetched)}"]
+        return [get, f"mv {quote(fetched)} {quote(target)}", _whole_in_a_shell(target, {})]
+
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         """Copy input path(s) into the node directory and return copied paths."""
         # Off the event loop: it downloads, reads packed files to their end and copies.
@@ -1469,6 +1519,10 @@ class _InputFASTQContract(CopyInputNode):
     @classmethod
     def OUTPUTS_BEFORE_THE_RUN(cls, inputs: dict[str, Any], step_dir: Path) -> dict[str, Any] | None:
         return super().OUTPUTS_BEFORE_THE_RUN(inputs, step_dir)
+
+    @classmethod
+    def IN_A_SHELL(cls, inputs: dict[str, Any], step_dir: Path) -> ShellStep | None:
+        return super().IN_A_SHELL(inputs, step_dir)
 
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         """Copy reads and expose both collection and scalar mate ports."""
@@ -1707,6 +1761,10 @@ class _InputVCFContract(CopyInputNode):
     def OUTPUTS_BEFORE_THE_RUN(cls, inputs: dict[str, Any], step_dir: Path) -> dict[str, Any] | None:
         # The run names the index after the file it belongs to.
         return None if inputs.get("vcf_index") else super().OUTPUTS_BEFORE_THE_RUN(inputs, step_dir)
+
+    @classmethod
+    def IN_A_SHELL(cls, inputs: dict[str, Any], step_dir: Path) -> ShellStep | None:
+        return None if inputs.get("vcf_index") else super().IN_A_SHELL(inputs, step_dir)
 
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         validation = self.__class__.VALIDATE_INPUTS(kwargs)

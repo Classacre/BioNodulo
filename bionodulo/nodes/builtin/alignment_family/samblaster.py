@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.nodes.builtin._samtools_sort import sort_threads
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, only_runs_its_command
 
 
 def _path_value(value: Any) -> str | None:
@@ -265,6 +265,7 @@ class SamblasterNode(CommandNode):
         }
         return {names[path.name]: path for path in planned_paths}
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         result = await super().run(**kwargs)
         if not isinstance(result, tuple):

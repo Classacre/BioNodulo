@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.in_shell import left_out_in_a_shell
+
 from .adapter import PhylogenyCommandNode, path_value, validate_int
 
 
@@ -145,9 +147,10 @@ class IQTREENode(PhylogenyCommandNode):
             command.extend(["--seed", str(inputs["seed"])])
         return command
 
-    async def run(self, **kwargs: Any) -> tuple[str, ...]:
-        result = await super().run(**kwargs)
-        tree = Path(result[0])
+    @classmethod
+    @left_out_in_a_shell(None)
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        tree = outputs[0]
         size = tree.stat().st_size
         if size == 0:
             raise RuntimeError("IQ-TREE produced an empty .treefile")
@@ -156,4 +159,3 @@ class IQTREENode(PhylogenyCommandNode):
             tail = handle.read()
         if not tail.rstrip().endswith(b";"):
             raise RuntimeError("IQ-TREE .treefile is not terminated Newick")
-        return result

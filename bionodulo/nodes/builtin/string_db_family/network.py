@@ -220,6 +220,7 @@ class STRINGDBNode(BaseNode):
     """Query stable STRING 12.0 text endpoints."""
 
     NODE_ID = "string_db"
+    ONLINE_SERVICE = "STRING"
     DISPLAY_NAME = "STRING DB"
     CATEGORY = "api"
     DESCRIPTION = "Query STRING 12.0 protein networks, partners, enrichment, or identifier mapping."

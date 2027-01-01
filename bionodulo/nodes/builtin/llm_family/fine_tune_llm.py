@@ -18,6 +18,7 @@ class FineTuneLLMNode(BaseNode):
     """Prepare a reproducible LoRA fine-tuning package for local LLM training."""
 
     NODE_ID = "fine_tune_llm"
+    ONLINE_SERVICE = "Hugging Face, for a model that is not there yet"
     DISPLAY_NAME = "Fine-Tune LLM"
     CATEGORY = "ai"
     DESCRIPTION = (

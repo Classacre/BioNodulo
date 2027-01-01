@@ -20,7 +20,7 @@ import threading
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
-from typing import Any, ClassVar, Optional, Union
+from typing import Any, ClassVar, Optional, TypeVar, Union
 
 from bionodulo.core.credentials import redact_argument_list, redact_error_text, redact_known_values
 from bionodulo.execution.errors import NodeExitCodeError
@@ -715,6 +715,34 @@ async def _shared_reference_id(
     except Exception as exc:  # noqa: BLE001 — a store nobody can use must not break a run
         logger.info("[%s] shared reference store not used: %s", node_class.NODE_ID, exc)
         return None, None
+
+
+_Run = TypeVar("_Run", bound=Callable[..., Any])
+
+
+def only_runs_its_command(run: _Run) -> _Run:
+    """Say of a ``run`` method that it starts what :meth:`CommandNode.run` starts, once, and changes nothing about it.
+
+    It may name the outputs, as ``MAP_PLANNED_OUTPUTS`` or
+    ``OUTPUTS_BEFORE_THE_RUN`` do, and write into the log. An exported
+    pipeline then runs the command without BioNodulo. It is said of this very
+    method: a class that changes ``run`` says it anew, or the engine runs it.
+    """
+    setattr(run, "only_runs_its_command", True)
+    return run
+
+
+def runs_as_its_command(node_class: Any) -> bool:
+    """Whether a run of *node_class* is the run of :class:`CommandNode`, with no more than names and notes around it."""
+    for owner in getattr(node_class, "__mro__", ()):
+        if owner is CommandNode:
+            return True
+        run = vars(owner).get("run")
+        if run is not None and not getattr(run, "only_runs_its_command", False):
+            return False
+        if run is not None and "super" not in run.__code__.co_names:
+            return True  # It calls CommandNode.run itself, past the classes between.
+    return False
 
 
 class CommandNode(BaseNode):

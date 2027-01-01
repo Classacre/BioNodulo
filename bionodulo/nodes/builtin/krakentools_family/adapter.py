@@ -5,6 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.table_columns import UnpacksTablesNode
 from bionodulo.nodes.builtin.taxonomy_family.contracts import ToolsIUCCommandContract
+from bionodulo.nodes.command_node import only_runs_its_command
 
 class _KrakentoolsCombineKreportsContract(ToolsIUCCommandContract):
     """Combine multiple Kraken-style reports with KrakenTools."""
@@ -859,6 +860,7 @@ class _KrakentoolsExtractKrakenReadsContract(ToolsIUCCommandContract):
             for path in planned_paths
         }
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         result = await super().run(**kwargs)
         if not isinstance(result, tuple):

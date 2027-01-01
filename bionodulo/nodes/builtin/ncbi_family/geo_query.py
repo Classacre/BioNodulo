@@ -70,6 +70,7 @@ class GEOQueryNode(BaseNode):
     """Run a GDS ESearch followed by ESummary for GEO metadata."""
 
     NODE_ID = "geo_query"
+    ONLINE_SERVICE = "NCBI"
     DISPLAY_NAME = "GEO Query"
     CATEGORY = "databases"
     DESCRIPTION = (

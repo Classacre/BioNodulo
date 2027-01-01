@@ -294,6 +294,7 @@ class UniProtSearchNode(BaseNode):
     """Search a supported UniProt database and write normalized plus raw results."""
 
     LEGACY_NODE_ID = "uniprot_search"
+    ONLINE_SERVICE = "UniProt"
     DISPLAY_NAME = "UniProt Search"
     CATEGORY = "databases"
     DESCRIPTION = "Search UniProtKB, UniRef, or UniParc and return a normalized TSV plus the requested raw format."
@@ -501,6 +502,7 @@ class UniProtRetrieveNode(BaseNode):
     """Retrieve UniProtKB entries and FASTA sequences by accession."""
 
     LEGACY_NODE_ID = "uniprot_retrieve"
+    ONLINE_SERVICE = "UniProt"
     DISPLAY_NAME = "UniProt Retrieve"
     CATEGORY = "databases"
     DESCRIPTION = "Retrieve UniProtKB protein entries and optional FASTA sequences by accession."

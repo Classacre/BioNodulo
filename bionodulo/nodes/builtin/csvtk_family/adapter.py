@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from bionodulo.nodes.builtin._generated_inputs import paths
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, only_runs_its_command
 
 from ._rewritten_cells import quotes_written_anew
 from ._round_cells import PackedTableError
@@ -170,6 +170,7 @@ class CsvtkBase(CommandNode):
             mode = "tab"
         return cls.validate_choice(mode, DELIMITER_MODES, "delimiter")
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         result = await super().run(**kwargs)
         # The tables are read again: off the event loop, which serves the app meanwhile.

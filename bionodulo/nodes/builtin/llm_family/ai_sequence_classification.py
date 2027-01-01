@@ -78,6 +78,7 @@ class AISequenceClassificationNode(BaseNode):
     """Run an explicit fixture or an immutable user-supplied task classifier."""
 
     NODE_ID = "ai_sequence_classification"
+    ONLINE_SERVICE = "Hugging Face, for a model that is not there yet"
     DISPLAY_NAME = "AI Sequence Classification"
     CATEGORY = "ai"
     DESCRIPTION = (

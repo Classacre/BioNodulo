@@ -18,10 +18,11 @@ import sys
 import threading
 import time
 import zlib
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone as dt_timezone
 from email.message import EmailMessage
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -41,6 +42,7 @@ from bionodulo.execution.known_credentials import TypedCredentials
 from bionodulo.execution.pause_state import PauseStateStore
 from bionodulo.nodes._fsutil import atomic_write_bytes
 from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.in_shell import for_each
 from bionodulo.provenance.workflow_embed import SIDECAR_ENDING
 from bionodulo.workflow.ui_nodes import node_flag
 
@@ -537,6 +539,74 @@ class DataValidatorNode(WorkflowEnhancementContract):
                 "context": ("CONTEXT", {}),
             },
         }
+
+    @classmethod
+    def OUTPUTS_BEFORE_THE_RUN(cls, inputs: dict[str, Any], step_dir: Path) -> dict[str, Any] | None:
+        # With the error of a failed check the run ends. What it wrote into its report only the run can tell.
+        if "input" not in inputs or not inputs.get("fail_on_error", True):
+            return None
+        return {"passthrough": inputs["input"], "passed": True}
+
+    # Of these a shell can tell as much as the run does. The others take a reader of their own, and how they are written
+    # is then not looked at: a file that is missing, empty or too small stops the pipeline all the same.
+    _TESTS_IN_AWK: ClassVar[dict[str, str]] = {
+        "fasta": (
+            "'NR == 1 { sub(/^\\357\\273\\277/, \"\") } /^>/ { if (n && !s) bad = 1; n++; s = 0; next } "
+            "!/^;/ && /[^ \\t\\r]/ { if (!n) bad = 1; s = 1 } END { exit !(s && !bad && n >= least) }'"
+        ),
+        "fastq": (
+            "'{ sub(/\\r$/, \"\") } NR % 4 == 1 && !/^@/ || NR % 4 == 3 && !/^[+]/ { bad = 1 } "
+            "NR % 4 == 2 { long = length($0); if (!long) bad = 1 } NR % 4 == 0 && length($0) != long { bad = 1 } "
+            "END { exit !(NR && NR % 4 == 0 && !bad && NR / 4 >= least) }'"
+        ),
+        "csv": "'END { exit !(NR > least) }'",
+        "tsv": "'END { exit !(NR > least) }'",
+        "text": "'END { exit !(NR >= least) }'",
+    }
+
+    @classmethod
+    def CHECKS_IN_A_SHELL(cls, rule: Mapping[str, Any], value: Any) -> list[str] | None:
+        """Lines for a POSIX shell that stop where the check *rule* of the files *value* would, None when it takes Python."""
+        if not rule.get("fail_on_error", True):
+            return []
+        files = [value] if isinstance(value, (str, Path)) else value
+        if not files or not isinstance(files, (list, tuple)) or not all(isinstance(file, (str, Path)) for file in files):
+            return None
+        try:
+            least, most, records = (int(rule.get(name) or 0) for name in ("min_size_bytes", "max_size_bytes", "min_records"))
+        except (TypeError, ValueError):
+            return None
+        expected = str(rule.get("expected_format") or "auto").lower()
+        in_python = any(rule.get(name) for name in ("required_fields", "checksum_expected"))
+        if in_python or (len(files) > 1 and records > 1):
+            return None
+        names = [str(file) for file in files]
+        if expected == "directory":
+            if least > 1 or most or records:
+                return None
+            if not least:
+                return [for_each(names, 'test -d "$file"', "is no folder")]
+            filled = 'test -n "$(find -L "$file" -type f -size +0c | head -n 1)"'
+            return [for_each(names, f'test -d "$file" && {filled}', "is no folder, or holds no file with anything in it")]
+        lines = []
+        if least > 1 or most:
+            sizes = [f"test $size -ge {least}"] + ([f"test $size -le {most}"] if most else [])
+            wrong = f"does not hold {least} " + (f"to {most} bytes" if most else "bytes or more")
+            lines.append(for_each(names, f'size=$(wc -c < "$file") && {" && ".join(sizes)}', wrong))
+        by_test: dict[str, tuple[str, list[str]]] = {}
+        for name in names:
+            kind = cls._detect_format(Path(name), expected)
+            if records and kind not in cls._TESTS_IN_AWK:
+                return None
+            if kind not in cls._TESTS_IN_AWK or (kind == "text" and not records):
+                test = 'test -f "$file"' + (' && test -s "$file"' if least else "")
+                wrong = "is missing" + (" or empty" if least else "")
+            else:
+                unpack = "gzip -cdf" if Path(name).suffix.lower() in {".gz", ".bgz"} else "cat"
+                test = f'{unpack} < "$file" | LC_ALL=C awk -v least={records} {cls._TESTS_IN_AWK[kind]}'
+                wrong = f"is no {kind.upper()} file as it should be" + (f" with {records} records or more" if records > 1 else "")
+            by_test.setdefault(test, (wrong, []))[1].append(name)
+        return lines + [for_each(alike, test, wrong) for test, (wrong, alike) in by_test.items()]
 
     async def run(self, **kwargs: Any) -> tuple[Any, bool, str, str, str]:
         context = kwargs.pop("context", None)
@@ -2273,6 +2343,7 @@ class NotificationNode(WorkflowEnhancementContract):
     """Send or record workflow notifications when this node is reached."""
 
     LEGACY_NODE_ID = "notification"
+    ONLINE_SERVICE = "the receiver in its settings"
     DISPLAY_NAME = "Notification"
     CATEGORY = "workflow"
     DESCRIPTION = (

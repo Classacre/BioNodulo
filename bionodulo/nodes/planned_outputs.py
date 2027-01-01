@@ -13,6 +13,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.in_shell import ShellStep
+
 # What divides the paths of a text that holds several: a list, lines, or JSON.
 _BETWEEN_PATHS = re.compile(r"([\s,;\"'\[\]{}]+)")
 
@@ -119,7 +121,25 @@ def _with_text_paths(value: Any) -> Any:
     return value
 
 
-_SAYS = ("OUTPUTS_BEFORE_THE_RUN", "run")
+def _says_of_its_run(node_class: Any, name: str) -> bool:
+    """Whether the method *name* holds for ``run``: what a class says holds for its own, not for that of a class made from it."""
+    return name == next(
+        (found for owner in getattr(node_class, "__mro__", ()) for found in (name, "run") if found in vars(owner)), None
+    )
+
+
+def _is_changed(node_class: Any, name: str) -> bool:
+    from bionodulo.nodes.base import BaseNode
+
+    return next((owner for owner in getattr(node_class, "__mro__", ()) if name in vars(owner)), BaseNode) is not BaseNode
+
+
+def says_what_it_hands_on(node_class: Any) -> bool:
+    """Whether ``OUTPUTS_BEFORE_THE_RUN`` of *node_class* was written for its ``run``."""
+    from bionodulo.nodes.command_node import runs_as_its_command
+
+    name = "OUTPUTS_BEFORE_THE_RUN"
+    return _is_changed(node_class, name) and (_says_of_its_run(node_class, name) or runs_as_its_command(node_class))
 
 
 def outputs_known_before(
@@ -128,18 +148,28 @@ def outputs_known_before(
     """What a run of the step hands on when *values* alone say it, None when only the run can tell.
 
     A step that runs its command and nothing else hands on the files of its
-    plan (*planned*). Any other says so itself (``OUTPUTS_BEFORE_THE_RUN``).
+    plan (*planned*). Any other says so itself (``OUTPUTS_BEFORE_THE_RUN``), or
+    names the inputs it passes on (``PASSES_ON``), and then an output that is
+    not in the answer is known after the run only.
     """
-    from bionodulo.nodes.command_node import CommandNode
+    from bionodulo.nodes.command_node import runs_as_its_command
 
-    if getattr(node_class, "run", None) is CommandNode.run:
-        return outputs_by_name(node_class, planned)
-    # What a class says holds for its own run, not for the run of a class made from it.
-    says = next((name for owner in getattr(node_class, "__mro__", ()) for name in _SAYS if name in vars(owner)), None)
-    if says != _SAYS[0]:
-        return None
-    found = node_class.OUTPUTS_BEFORE_THE_RUN(values, node_dir)
+    names_files = runs_as_its_command(node_class) and not _is_changed(node_class, "OUTPUTS_BEFORE_THE_RUN")
+    if names_files:
+        found = outputs_by_name(node_class, planned)
+    elif says_what_it_hands_on(node_class):
+        found = node_class.OUTPUTS_BEFORE_THE_RUN(values, node_dir)
+    elif isinstance(passed_on := getattr(node_class, "PASSES_ON", None), dict) and _says_of_its_run(node_class, "PASSES_ON"):
+        found = {output: values[name] for output, name in passed_on.items() if name in values}
+    else:
+        found = None
     return found if isinstance(found, dict) else None
+
+
+def shell_step_of(node_class: Any, values: dict[str, Any], step_dir: Path) -> ShellStep | None:
+    """What a run of a step without a tool does, as commands of a shell, None when only Python can do it (``IN_A_SHELL``)."""
+    step = node_class.IN_A_SHELL(values, step_dir) if _says_of_its_run(node_class, "IN_A_SHELL") else None
+    return step if isinstance(step, ShellStep) else None
 
 
 def outputs_not_made(node_class: Any, outputs: dict[str, Any]) -> list[str]:

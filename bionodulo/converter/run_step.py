@@ -60,6 +60,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--step", required=True, help="the step's name in the pipeline, or its id in the workflow")
     parser.add_argument("--results", default="results", help="the folder that holds one folder for each step")
     args = parser.parse_args(argv)
+    # The code of a person's own steps lies in a folder that other steps read too, and it may be read-only. A tool
+    # may start Python for that code as well.
+    sys.dont_write_bytecode = True
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="%(levelname)s %(message)s")
     try:
         return asyncio.run(run_step(Path(args.workflow), args.step, Path(args.results)))
