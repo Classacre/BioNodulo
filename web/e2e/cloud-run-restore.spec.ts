@@ -116,6 +116,19 @@ test('reload restores an active cloud run without resubmitting or borrowing the 
   await expect(page.getByRole('button', { name: 'Delete run from history', exact: true })).toHaveCount(0);
 });
 
+test('the assistant says that ChatGPT worked on the workflow, and shows what it did', async ({ editorHost, page }, testInfo) => {
+  const done = { id: 'a1', at: '2026-10-14T09:20:00Z', action: 'update', person: 'Audit', mine: true, app: 'ChatGPT', assistant: true, runId: null,
+    changes: { added: [{ id: 'run-second', type: 'input_file' }], removed: [], changed: [], linksAdded: 0, linksRemoved: 0, moved: 0 } };
+  editorHost.api({ ...signedIn, '/runs': { success: true, data: [] }, '/workflows/wf-focused/audit': { success: true, data: { entries: [done], next: null } } });
+  await editorHost.open();
+  await waitForEditor(page);
+  await page.getByRole('button', { name: /^AI Assistant/ }).click();
+  await expect(page.locator('.ai-chat-work')).toContainText('ChatGPT worked on this workflow');
+  await page.screenshot({ path: testInfo.outputPath('assistant-note.png') });
+  await page.getByRole('button', { name: 'See what it did' }).click();
+  await expect(page.getByRole('dialog', { name: 'Audit log' }).getByRole('button', { name: 'AI only' })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('legacy cloud progress uses observed IDs without loading the current saved graph', async ({ editorHost, page }) => {
   let savedGraphFetches = 0;
   editorHost.api({

@@ -47,6 +47,12 @@ class MasksWithoutAValueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["nodes"][:2], STORED["nodes"])
         self.assertEqual(saved["nodes"][2]["params"], {"url": URL_READ, "servers": [{"host": "a"}]})
 
+    async def test_the_audit_log_is_told_that_an_ai_saved(self):
+        await server.update_workflow("w", name="Renamed")
+        self.assertEqual(self.cloud.put.await_args.kwargs["json"], {"name": "Renamed", "byAssistant": True})
+        await server.create_workflow("New")
+        self.assertEqual(self.cloud.post.await_args.kwargs["json"], {"name": "New", "byAssistant": True})
+
     async def test_a_changed_id_and_a_moved_value_are_refused(self):
         renamed, moved = await self.read(), await self.read()
         renamed["nodes"][0]["id"] = "download"

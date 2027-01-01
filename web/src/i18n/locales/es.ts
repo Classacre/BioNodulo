@@ -2394,6 +2394,8 @@ const es = {
     ai: 'IA:',
     ownAssistant: 'Asistente de IA',
     aiApp: 'Aplicación de IA',
+    chatWorked: '{{app}} trabajó en este flujo de trabajo, por última vez el {{when}}. BioNodulo ve lo que hizo aquí, no tu conversación.',
+    chatWorkedShow: 'Ver qué hizo',
     for: 'para {{name}}',
     forYou: 'para ti',
     inApp: 'en {{app}}',

@@ -60,8 +60,8 @@ export interface CloudRunMonitor {
   /**
    * Finds the graph of a run this session did not submit: the saved workflow,
    * unless it was saved again after the run began. Without it the canvas shows
-   * nothing of the run until its results are there. For the hosted editor,
-   * whose tabs are the saved workflows.
+   * nothing of the run until its results are there. It is read when that
+   * workflow is open. For the hosted editor, whose tabs are the saved workflows.
    */
   learnSource: (run: SubmittedRun) => void;
   /**
@@ -141,6 +141,8 @@ export function useCloudRunMonitor({
   // is known for the runs this session submitted, and for one whose saved
   // workflow has not changed since (learnSource).
   const canvasSources = useRef(new Map<string, string>());
+  // Followed runs whose graph has not been looked for, as their workflow has not been open.
+  const sourceless = useRef(new Map<string, SubmittedRun>());
   const reconcileTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   // Which round of readings is the current one: ending the timers does not end a reading that is already out.
   const reconcileRound = useRef(0);
@@ -158,6 +160,7 @@ export function useCloudRunMonitor({
   useLayoutEffect(() => {
     const activePollers = pollers.current;
     const sources = canvasSources.current;
+    const unlearned = sourceless.current;
     const timers = reconcileTimers.current;
     return () => {
       generation.current += 1;
@@ -167,6 +170,7 @@ export function useCloudRunMonitor({
       for (const stop of activePollers.values()) stop();
       activePollers.clear();
       sources.clear();
+      unlearned.clear();
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
       lostPresses.current = [];
@@ -204,8 +208,12 @@ export function useCloudRunMonitor({
     canvasSources.current.set(runId, cloudRunWorkflowKey(workflow));
   }, []);
 
-  const learnSource = useCallback(({ id, workflowId, createdAt }: SubmittedRun) => {
-    if (!editorMode || !workflowId || !createdAt || canvasSources.current.has(id)) return;
+  const openId = useRef(activeWorkflow.id);
+  openId.current = activeWorkflow.id;
+  const learnOpen = useCallback((run: SubmittedRun) => {
+    const { id, workflowId, createdAt } = run;
+    if (!workflowId || !createdAt || workflowId !== openId.current) return;
+    sourceless.current.delete(id);
     const startedIn = generation.current;
     void getCloudWorkflow(workflowId).then(workflow => {
       // Saved again since the run was created: that graph is gone. The website
@@ -215,9 +223,18 @@ export function useCloudRunMonitor({
       // As a tab holds it: opening moves older input names to today's.
       rememberSource(id, openedFromOutside(workflow).workflow);
       // The canvas looks for its run again when the list changes.
-      if (getRuns().some(run => run.run_id === id)) updateRun(id, {});
-    }).catch(error => logError('cloud.runs.source', error));
-  }, [editorMode, rememberSource]);
+      if (getRuns().some(known => known.run_id === id)) updateRun(id, {});
+    }).catch(error => {
+      logError('cloud.runs.source', error);
+      if (startedIn === generation.current) sourceless.current.set(id, run);
+    });
+  }, [rememberSource]);
+  const learnSource = useCallback((run: SubmittedRun) => {
+    if (!editorMode || canvasSources.current.has(run.id)) return;
+    sourceless.current.set(run.id, run);
+    learnOpen(run);
+  }, [editorMode, learnOpen]);
+  useEffect(() => { for (const run of [...sourceless.current.values()]) learnOpen(run); }, [activeWorkflow.id, learnOpen]);
 
   // The hosted editor shows the outputs of the open workflow's cloud runs on
   // its nodes. They are republished from a store subscription, so a run update

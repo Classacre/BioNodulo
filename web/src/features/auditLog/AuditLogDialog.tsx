@@ -34,6 +34,8 @@ interface AuditLogDialogProps {
   /** The open workflow as last drawn. */
   workflow: Workflow;
   objectInfo: ObjectInfo;
+  /** Opens on what an AI did. */
+  assistantOnly?: boolean;
   onClose: () => void;
 }
 
@@ -44,11 +46,11 @@ function cutList<T>(list: readonly T[], open: boolean): { shown: readonly T[]; l
 /** Where the steps and the settings go in a sentence that is translated around them. */
 const PLACES = { steps: '{steps}', settings: '{settings}' };
 
-export default function AuditLogDialog({ workflow, objectInfo, onClose }: AuditLogDialogProps) {
+export default function AuditLogDialog({ workflow, objectInfo, assistantOnly = false, onClose }: AuditLogDialogProps) {
   const { t, i18n } = useTranslation();
   const [kept] = useState(() => auditOf(workflow.id ?? ''));
   const { read } = kept;
-  const [assistant, setAssistant] = useState(false);
+  const [assistant, setAssistant] = useState(assistantOnly);
   const [log, setLog] = useState<WorkflowAudit | null>(null);
   const [failed, setFailed] = useState(false);
 

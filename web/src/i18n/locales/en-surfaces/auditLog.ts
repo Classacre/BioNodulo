@@ -23,6 +23,8 @@ export default addSurfaceStrings({
     ai: 'AI:',
     ownAssistant: 'AI assistant',
     aiApp: 'AI app',
+    chatWorked: '{{app}} worked on this workflow, last on {{when}}. BioNodulo sees what it did here, not your conversation.',
+    chatWorkedShow: 'See what it did',
     for: 'for {{name}}',
     forYou: 'for you',
     inApp: 'in {{app}}',

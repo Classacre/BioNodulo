@@ -29,6 +29,19 @@ type ChatFrame = {
   answersWithHeight?: boolean;
   theme?: 'light' | 'dark';
 };
+/** What was done to the workflow, newest first. */
+const AUDIT = [
+  { id: 'e5', at: '2026-10-01T09:30:00Z', action: 'run_submit', person: 'Fixture researcher', mine: true, app: 'ChatGPT', assistant: true, changes: null, runId: 'r1' },
+  { id: 'e4', at: '2026-10-01T09:20:00Z', action: 'update', person: 'Fixture researcher', mine: true, app: 'ChatGPT', assistant: true, runId: null, changes: {
+    added: [{ id: 'normalize', type: 'normalize_data' }, { id: 'gone', type: 'merge_tables', title: 'Put both tables together' }], removed: [],
+    changed: [{ id: 'input', type: 'input_file', params: ['file', 'source'] }], linksAdded: 2, linksRemoved: 0, moved: 0 } },
+  { id: 'e3', at: '2026-10-01T09:00:00Z', action: 'update', person: 'Fixture researcher', mine: true, app: 'ChatGPT', assistant: false, runId: null, changes: {
+    added: [], removed: [], changed: [], linksAdded: 0, linksRemoved: 0, moved: 2 } },
+  { id: 'e2', at: '2026-09-30T15:00:00Z', action: 'update', person: 'Ada Lovelace', mine: false, app: null, assistant: true, runId: null, changes: {
+    added: [], removed: [], changed: [{ id: 'normalize', type: 'normalize_data', params: ['method'] }], linksAdded: 0, linksRemoved: 0, moved: 0 } },
+  { id: 'e1', at: '2026-09-30T14:00:00Z', action: 'create', person: 'Ada Lovelace', mine: false, app: null, assistant: false, changes: null, runId: null },
+];
+
 /** What a chat gives the frame before the app has asked for a height. */
 const FIRST_FRAME = 150;
 
@@ -97,6 +110,9 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
     if (surface === 'website') {
       if (method === 'GET' && path === '/api/me') return envelope(account);
       if (method === 'GET' && path === '/api/workflows') return envelope([...priorRows.values(), row].map(item => ({ id: item.id, name: item.name, description: item.description, updatedAt: item.updatedAt })));
+      if (method === 'GET' && path.endsWith('/audit')) {
+        return envelope({ entries: url.searchParams.get('assistant') ? AUDIT.filter(entry => entry.assistant) : AUDIT, next: null });
+      }
       if (method === 'GET' && path.startsWith('/api/workflows/')) {
         const requestedId = path.slice('/api/workflows/'.length);
         if (requestedId === row.id) return envelope(row);
@@ -367,11 +383,40 @@ test('the chat is the assistant, so the editor inside it offers none', async ({ 
   await page.keyboard.press('Control+Shift+A');
   await expect(f.app.locator('.ai-input-row')).toHaveCount(0);
   await page.keyboard.press('Control+k');
-  await f.app.getByRole('combobox').fill('assistant');
-  await expect(f.app.getByRole('option', { name: /AI Assistant/i })).toHaveCount(0);
+  const palette = f.app.getByRole('dialog', { name: 'Command palette' });
+  await palette.locator('input').first().fill('audit log');
+  await expect(palette.getByText('Audit log', { exact: true })).toBeVisible();
+  await palette.locator('input').first().fill('AI assistant');
+  await expect(palette.getByText(/AI assistant$/i)).toHaveCount(0);
   expect(f.requests.some(request => request.path.startsWith('/api/ai/'))).toBe(false);
   expect(f.unknown).toEqual([]);
 });
+
+for (const [width, theme] of [[1280, 'light'], [700, 'dark']] as const) {
+  test(`the audit log tells what an AI did from what a person did, at ${width} pixels, ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    const f = await fixture(page, { chat: { theme, height: 860 } });
+    await f.app.locator('.app-menu-button').click();
+    await f.app.getByRole('menu', { name: 'Menu', exact: true }).getByRole('menuitem', { name: 'File', exact: true }).hover();
+    await f.app.getByRole('menu', { name: 'File', exact: true }).getByRole('menuitem', { name: 'Audit log' }).click();
+    const sheet = f.app.getByRole('dialog', { name: 'Audit log' });
+    await expect(sheet.getByRole('listitem')).toHaveCount(5);
+    await expect(sheet.getByRole('listitem').nth(1)).toContainText('AI: ChatGPT');
+    await expect(sheet.getByRole('listitem').nth(1)).toContainText('Added Normalize Data and Put both tables together');
+    await expect(sheet.getByRole('listitem').nth(2)).toContainText('in ChatGPT');
+    await expect(sheet.getByRole('listitem').nth(2)).not.toContainText('AI:');
+    // Nothing is cut off, and nothing reaches past the sheet.
+    const overflow = await sheet.evaluate(element => [...element.querySelectorAll('*')].filter(child => child.getBoundingClientRect().right > element.getBoundingClientRect().right + 1).length);
+    expect(overflow).toBe(0);
+    await page.screenshot({ path: testInfo.outputPath(`audit-${width}-${theme}.png`) });
+    await sheet.getByRole('button', { name: 'AI only' }).click();
+    await expect(sheet.getByRole('listitem')).toHaveCount(3);
+    await sheet.getByRole('button', { name: 'Normalize Data', exact: true }).first().click();
+    await expect(sheet).toHaveCount(0);
+    expect(f.unknown).toEqual([]);
+  });
+}
 
 test('Workspace exposes team cloud files without local filesystem calls', async ({ page }) => {
   const f = await fixture(page);

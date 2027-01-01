@@ -468,7 +468,8 @@ async def create_workflow(
         description: Optional description.
         definition: Optional node-graph definition ({nodes: [...], edges: [...]}).
     """
-    body: dict[str, Any] = {"name": name}
+    # An AI calls this tool: the workflow's audit log says so.
+    body: dict[str, Any] = {"name": name, "byAssistant": True}
     if description is not None:
         body["description"] = description
     unset: list[str] = []
@@ -509,6 +510,7 @@ async def update_workflow(
         body["definition"] = definition
     if not body:
         return {"ok": False, "error": "Provide at least one of name, description, definition"}
+    body["byAssistant"] = True
     client = _cloud_client()
     unset: list[str] = []
     if may_hold_a_mask(definition):

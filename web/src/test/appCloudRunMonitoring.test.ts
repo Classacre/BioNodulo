@@ -229,6 +229,22 @@ describe('a run started elsewhere', () => {
     view.unmount();
   });
 
+  it('has its graph read only when its workflow is open', async () => {
+    mocks.listCloudRunSummaries.mockResolvedValue([summary('elsewhere', { workflowId: 'wf-other' })]);
+    const view = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(polled()).toEqual(['elsewhere']);
+    expect(mocks.getCloudWorkflow).not.toHaveBeenCalled();
+    view.rerender({
+      editorMode: true, cloudConfig: hostedConfig, cloudInviteSession: null, cloudLogsKey: 'logs:user-a:team-a',
+      activeWorkflow: { ...workflow, id: 'wf-other' }, t,
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.getCloudWorkflow).toHaveBeenCalledExactlyOnceWith('wf-other');
+    expect(view.result.current.canvasSources.has('elsewhere')).toBe(true);
+    view.unmount();
+  });
+
   it('does not take the canvas from a newer run of the person when it is found late', async () => {
     const view = monitor();
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });

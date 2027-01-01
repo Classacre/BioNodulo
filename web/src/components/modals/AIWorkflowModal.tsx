@@ -32,6 +32,7 @@ import {
   type SkillSummary,
 } from '../../utils/aiAssistant';
 import { hideSecrets } from '../../utils/secretInputs';
+import { ChatWorkNote } from '../../features/auditLog/ChatWorkNote';
 import { AssistantDataNote } from './AssistantDataNote';
 import {
   holdRunProposalDecisions,
@@ -1205,6 +1206,7 @@ function AIWorkflowSession({
 
   const chatBody = (
     <div className="ai-drawer-body">
+      <ChatWorkNote workflowId={workflow.id || ''} />
       <div className="ai-chat-scroll">
         {turns.map(turn => (
           <div key={turn.id} className={`ai-turn ${turn.role}`}>

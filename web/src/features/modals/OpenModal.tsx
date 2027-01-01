@@ -138,7 +138,7 @@ function ExclusiveModal({ open, workflow, objectInfo }: { open: OpenModal; workf
     }
     case 'audit': {
       const Modal = MODALS.audit.component;
-      return <Modal key={workflow.id} workflow={workflow} objectInfo={objectInfo} onClose={close} />;
+      return <Modal key={workflow.id} workflow={workflow} objectInfo={objectInfo} assistantOnly={(open.args as ModalArgs['audit'])?.assistantOnly} onClose={close} />;
     }
     case 'recentlyClosed': {
       const Modal = MODALS.recentlyClosed.component;
