@@ -1,5 +1,79 @@
 {
   "$defs": {
+    "AssistantModel": {
+      "additionalProperties": false,
+      "description": "A model the hosted assistant can be asked for by its id.",
+      "examples": [
+        {
+          "creditsPerAnswer": 15,
+          "id": "bionodulo-private-claude-sonnet",
+          "maker": "Anthropic",
+          "name": "Claude Sonnet 5.5"
+        }
+      ],
+      "properties": {
+        "creditsPerAnswer": {
+          "title": "Creditsperanswer",
+          "type": "integer"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "maker": {
+          "title": "Maker",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "maker",
+        "creditsPerAnswer"
+      ],
+      "title": "AssistantModel",
+      "type": "object"
+    },
+    "AssistantService": {
+      "additionalProperties": false,
+      "description": "Who answers the hosted assistant for this caller.\n\n``private``: models that run where nothing is stored, paid with credits. Otherwise free services, which may keep\nwhat they get. ``models`` is empty then; the first one is used when a request names none.",
+      "examples": [
+        {
+          "models": [
+            {
+              "creditsPerAnswer": 15,
+              "id": "bionodulo-private-claude-sonnet",
+              "maker": "Anthropic",
+              "name": "Claude Sonnet 5.5"
+            }
+          ],
+          "private": true
+        }
+      ],
+      "properties": {
+        "models": {
+          "items": {
+            "$ref": "#/$defs/AssistantModel"
+          },
+          "title": "Models",
+          "type": "array"
+        },
+        "private": {
+          "title": "Private",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "private",
+        "models"
+      ],
+      "title": "AssistantService",
+      "type": "object"
+    },
     "CloudFile": {
       "additionalProperties": false,
       "description": "A stored file of the team: an upload or a run output.",
@@ -939,6 +1013,17 @@
         {
           "aiAnalysisQuota": 50,
           "aiAnalysisUsed": 3,
+          "assistant": {
+            "models": [
+              {
+                "creditsPerAnswer": 15,
+                "id": "bionodulo-private-claude-sonnet",
+                "maker": "Anthropic",
+                "name": "Claude Sonnet 5.5"
+              }
+            ],
+            "private": true
+          },
           "monthlyCredits": 1000,
           "percentUsed": 12.0,
           "plan": "starter",
@@ -970,6 +1055,17 @@
           ],
           "default": null,
           "title": "Aianalysisused"
+        },
+        "assistant": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssistantService"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "monthlyCredits": {
           "title": "Monthlycredits",

@@ -1541,6 +1541,25 @@ export interface UploadKeyList {
   keys: string[];
 }
 
+/** A model the hosted assistant can be asked for by its id. */
+export interface AssistantModel {
+  id: string;
+  name: string;
+  maker: string;
+  creditsPerAnswer: number;
+}
+
+/**
+ * Who answers the hosted assistant for this caller.
+ *
+ * `private`: models that run where nothing is stored, paid with credits. Otherwise free services, which may keep
+ * what they get. `models` is empty then; the first one is used when a request names none.
+ */
+export interface AssistantService {
+  private: boolean;
+  models: AssistantModel[];
+}
+
 /** The team's credit balance (GET /api/billing/credits, answered bare). */
 export interface Credits {
   remaining: number;
@@ -1550,6 +1569,7 @@ export interface Credits {
   percentUsed?: number | null;
   aiAnalysisQuota?: number | null;
   aiAnalysisUsed?: number | null;
+  assistant?: AssistantService | null;
 }
 
 /** The largest machine the team's plan allows. */

@@ -1,0 +1,11 @@
+{
+  "models": [
+    {
+      "creditsPerAnswer": 15,
+      "id": "bionodulo-private-claude-sonnet",
+      "maker": "Anthropic",
+      "name": "Claude Sonnet 5.5"
+    }
+  ],
+  "private": true
+}

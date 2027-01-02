@@ -1,6 +1,17 @@
 {
   "aiAnalysisQuota": 50,
   "aiAnalysisUsed": 3,
+  "assistant": {
+    "models": [
+      {
+        "creditsPerAnswer": 15,
+        "id": "bionodulo-private-claude-sonnet",
+        "maker": "Anthropic",
+        "name": "Claude Sonnet 5.5"
+      }
+    ],
+    "private": true
+  },
   "monthlyCredits": 1000,
   "percentUsed": 12.0,
   "plan": "starter",

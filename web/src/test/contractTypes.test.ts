@@ -96,6 +96,7 @@ describe('the editor reads the website as the contract describes it', () => {
     website(credits);
     await expect(getCloudCredits()).resolves.toEqual({
       remaining: credits.remaining, monthlyCredits: credits.monthlyCredits, usedCredits: credits.usedCredits, plan: credits.plan,
+      assistant: credits.assistant,
     });
 
     const summary = fixture<WorkflowSummary>('WorkflowSummary');

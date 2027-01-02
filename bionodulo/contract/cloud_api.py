@@ -543,12 +543,47 @@ class UploadKeyList(ContractModel):
     keys: list[str] = Field(max_length=256)
 
 
+class AssistantModel(ContractModel):
+    """A model the hosted assistant can be asked for by its id."""
+
+    model_config = example({
+        "id": "bionodulo-private-claude-sonnet", "name": "Claude Sonnet 5.5", "maker": "Anthropic", "creditsPerAnswer": 15,
+    })
+
+    id: str
+    name: str
+    #: The company that made it. It is not the one that runs it, and gets nothing of a question.
+    maker: str
+    #: What a usual answer costs, for the person choosing; what is charged is the real cost.
+    creditsPerAnswer: int
+
+
+class AssistantService(ContractModel):
+    """Who answers the hosted assistant for this caller.
+
+    ``private``: models that run where nothing is stored, paid with credits. Otherwise free services, which may keep
+    what they get. ``models`` is empty then; the first one is used when a request names none.
+    """
+
+    model_config = example({
+        "private": True,
+        "models": [{"id": "bionodulo-private-claude-sonnet", "name": "Claude Sonnet 5.5", "maker": "Anthropic", "creditsPerAnswer": 15}],
+    })
+
+    private: bool
+    models: list[AssistantModel]
+
+
 class Credits(ContractModel):
     """The team's credit balance (GET /api/billing/credits, answered bare)."""
 
     model_config = example({
         "monthlyCredits": 1000, "usedCredits": 120, "remaining": 880, "percentUsed": 12.0,
         "plan": "starter", "aiAnalysisQuota": 50, "aiAnalysisUsed": 3,
+        "assistant": {
+            "private": True,
+            "models": [{"id": "bionodulo-private-claude-sonnet", "name": "Claude Sonnet 5.5", "maker": "Anthropic", "creditsPerAnswer": 15}],
+        },
     })
 
     remaining: int
@@ -558,6 +593,7 @@ class Credits(ContractModel):
     percentUsed: float | None = None
     aiAnalysisQuota: int | None = None
     aiAnalysisUsed: int | None = None
+    assistant: AssistantService | None = None
 
 
 class ComputeCaps(ContractModel):
