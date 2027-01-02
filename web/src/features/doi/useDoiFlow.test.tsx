@@ -2,13 +2,16 @@ import { act, renderHook } from '@testing-library/react';
 import type { TFunction } from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DoiFlowDeps } from '../../doi/doiFlow';
+import { getNotificationsSnapshot } from '../../state/notifications';
 import { saveMarks } from '../auditLog/saveMarks';
+import { workflowDocuments } from '../workflow/documents';
 // Loaded with the first link; here before the tests, which wait for it a second at most.
 import './followDoiLink';
 import { useDoiFlow, type DoiFlowHost } from './useDoiFlow';
 import type { OpenWorkflow } from '../workflow/openWorkflow';
 
-const flow = vi.hoisted(() => ({ runDoiFlow: vi.fn(), deps: null as DoiFlowDeps | null }));
+const flow = vi.hoisted(() => ({ runDoiFlow: vi.fn(), deps: null as DoiFlowDeps | null, agreeToPaperCost: vi.fn() }));
+vi.mock('../../doi/paperCost', () => ({ agreeToPaperCost: flow.agreeToPaperCost, agreeToUploadCost: vi.fn() }));
 vi.mock('../../doi/doiFlow', () => ({
   runDoiFlow: (doi: string, deps: DoiFlowDeps) => { flow.deps = deps; return flow.runDoiFlow(doi, deps); },
 }));
@@ -70,6 +73,46 @@ describe('the DOI link', () => {
     expect(() => deps.assertTargetTabOpen()).toThrow('DOI workflow tab was closed');
   });
 
+  it('builds as a guest where nobody is signed in, and asks the website as one', async () => {
+    renderHook(() => useDoiFlow(host({ signedIn: false })));
+    await vi.waitFor(() => expect(flow.deps).not.toBeNull());
+    // No cloud tab is tried, and nothing speaks of a failed save.
+    expect(flow.deps!.signedIn).toBe(false);
+  });
+
+  it('puts the link back for a reload, and calls nobody a guest whom Clerk knows', async () => {
+    const { rerender } = renderHook((props: DoiFlowHost) => useDoiFlow(props), { initialProps: host({ signedIn: false }) });
+    await vi.waitFor(() => expect(flow.deps).not.toBeNull());
+    flow.deps!.restoreLink();
+    const address = new URLSearchParams(window.location.search);
+    expect([address.get('doi'), address.get('from-doi'), address.get('keep')]).toEqual(['10.1/paper', null, '1']);
+
+    const banner = () => getNotificationsSnapshot().filter(item => item.id === 'doi-guest-banner').length;
+    rerender(host({ signedIn: true }));
+    flow.deps!.notify.guestBanner();
+    expect(banner()).toBe(0);
+    rerender(host({ signedIn: false }));
+    flow.deps!.notify.guestBanner();
+    expect(banner()).toBe(1);
+  });
+
+  it('goes on in its tab when a guest signs in meanwhile and the tab gets its row', async () => {
+    const tabs: { current: OpenWorkflow[] } = { current: [] };
+    const props = host({ signedIn: false, workflowsRef: tabs, addWorkflow: vi.fn(() => 'guest-tab') });
+    renderHook(() => useDoiFlow(props));
+    await vi.waitFor(() => expect(flow.deps).not.toBeNull());
+    flow.deps!.addLocalTab('Paper');
+    workflowDocuments.rename('guest-tab', 'row-1');
+    tabs.current = [{ id: 'other' }, { id: 'row-1' }] as unknown as OpenWorkflow[];
+    expect(() => flow.deps!.assertTargetTabOpen()).not.toThrow();
+    flow.deps!.renameActive('The paper');
+    expect(props.updateWorkflow).toHaveBeenCalledWith(1, { name: 'The paper' });
+    flow.deps!.frameWorkflow();
+    expect(props.canvasRef.current!.frameWorkflow).toHaveBeenCalledWith('row-1');
+    flow.deps!.noteAssistant!();
+    expect(saveMarks.of('row-1').assistant).toBeDefined();
+  });
+
   it('marks what the AI read in the paper, in the tab it is built in', async () => {
     renderHook(() => useDoiFlow(host()));
     await vi.waitFor(() => expect(flow.deps).not.toBeNull());
@@ -77,6 +120,24 @@ describe('the DOI link', () => {
     expect(saveMarks.of('doi-tab')).toEqual({});
     flow.deps!.noteAssistant!();
     expect(saveMarks.of('doi-tab').assistant).toBeDefined();
+  });
+
+  it('asks for the cost of the paper, and counts the time of the analysis from the answer on', async () => {
+    const { result } = renderHook(() => useDoiFlow(host({ signedIn: false })));
+    await vi.waitFor(() => expect(flow.deps).not.toBeNull());
+    const before = result.current.telemetry.startedAt!;
+    vi.spyOn(Date, 'now').mockReturnValue(before + 60_000);
+
+    flow.agreeToPaperCost.mockResolvedValueOnce(null);
+    await act(async () => { await expect(flow.deps!.agreeToCost('10.1/paper')).resolves.toBeNull(); });
+    expect(result.current.telemetry.startedAt).toBe(before);
+
+    flow.agreeToPaperCost.mockResolvedValueOnce({ uploadCost: 'About 15 credits.' });
+    await act(async () => { await expect(flow.deps!.agreeToCost('10.1/paper')).resolves.toEqual({ uploadCost: 'About 15 credits.' }); });
+    expect(result.current.telemetry.startedAt).toBe(before + 60_000);
+    // Whether somebody is signed in, and not that the editor is the hosted one.
+    expect(flow.agreeToPaperCost).toHaveBeenLastCalledWith('10.1/paper', { signedIn: false, t });
+    vi.restoreAllMocks();
   });
 
   it('starts nothing outside the hosted editor', async () => {

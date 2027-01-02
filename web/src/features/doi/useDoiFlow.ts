@@ -30,6 +30,7 @@ export interface DoiFlowHost {
   editorMode: boolean;
   configResolved: boolean;
   catalogueLoaded: boolean;
+  /** The cloud tabs are restored, or nobody is signed in who could have any. */
   cloudRestored: boolean;
   objectInfo: ObjectInfo;
   signedIn: boolean;
@@ -70,10 +71,11 @@ export function useDoiFlow(host: DoiFlowHost): DoiFlowView {
     if (!doi || !editorMode || !configResolved || !catalogueLoaded) return;
     // The website identity arrives after /api/config. A null authUser here
     // does not mean guest: cloud restoration can still be replacing tabs.
+    // That nobody is signed in is settled by useCloudConfig.
     if (!cloudRestored) return;
     pendingDoiRef.current = null;
     setTelemetry({ ...EMPTY_DOI_TELEMETRY, startedAt: Date.now() });
-    import('./followDoiLink').then(({ followDoiLink }) => followDoiLink(doi, latest.current, { setTelemetry, setUploadRequest }))
+    import('./followDoiLink').then(({ followDoiLink }) => followDoiLink(doi, latest, { setTelemetry, setUploadRequest }))
       .catch((error: unknown) => {
         logError('doi.load', error);
         setTelemetry(EMPTY_DOI_TELEMETRY);

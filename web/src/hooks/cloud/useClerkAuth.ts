@@ -55,6 +55,7 @@ export interface ClerkIdentitySync {
   owner: object;
   userId: string | null;
   orgId: string | null;
+  /** The sign-in is settled: with a user its token is there, without one nobody is signed in. */
   ready: boolean;
 }
 
@@ -134,6 +135,7 @@ export function useClerkAuth(
           clearToken();
           setAuthUserAtom(null);
           setClerkSignedIn(false);
+          void notify({ ...expected, userId: null, ready: true });
           return;
         }
         let token: string | null = null;

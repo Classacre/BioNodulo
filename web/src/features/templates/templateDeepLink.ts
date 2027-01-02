@@ -3,7 +3,7 @@
 // editor serve the same template list, so a link works in both.
 
 import { atom, getDefaultStore } from 'jotai';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { openPanel } from '../layout/layoutActions';
 import { openPanelsAtom } from '../../state/layoutAtoms';
 import { logError } from '../../state/logging';
@@ -34,7 +34,8 @@ export interface TemplateDeepLinkActions {
   listTemplates(): Promise<TemplateInfo[]>;
   /**
    * Opens the template: into the open tab only when that tab is blank and
-   * untouched, else in a new tab. Resolves false when nothing was opened.
+   * untouched, else in a new tab. Resolves false when nothing was opened,
+   * because the page went to another account while the template was on its way.
    */
   loadTemplate(template: TemplateInfo): Promise<boolean>;
   notFound(id: string): void;
@@ -76,13 +77,15 @@ function templateNotFound(id: string): void {
 /**
  * Reads ?template= when the editor starts and opens that template once
  * `ready` turns true (settings, config and the open tabs restored), then
- * removes the parameter. It runs once per page load.
+ * removes the parameter. It runs once per page load, and again for the
+ * account that arrived while the template was on its way.
  */
 export function useTemplateDeepLink(ready: boolean, loadTemplate: (template: TemplateInfo) => Promise<boolean>): void {
   const requested = useRef<string | null | undefined>(undefined);
   if (requested.current === undefined) requested.current = readTemplateDeepLink(window.location.search);
   const load = useRef(loadTemplate);
   load.current = loadTemplate;
+  const [kept, setKept] = useState(0);
 
   useEffect(() => {
     const id = requested.current;
@@ -94,6 +97,10 @@ export function useTemplateDeepLink(ready: boolean, loadTemplate: (template: Tem
       notFound: templateNotFound,
     })
       .catch((err: unknown) => logError('templates.deepLink', err))
-      .finally(clearTemplateDeepLink);
-  }, [ready]);
+      .then(result => {
+        if (result !== 'kept') return clearTemplateDeepLink();
+        requested.current = id;
+        setKept(times => times + 1);
+      });
+  }, [ready, kept]);
 }

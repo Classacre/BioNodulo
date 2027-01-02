@@ -118,6 +118,30 @@ describe('the boot hook', () => {
     expect(loadTemplate).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['is there already', [true]],
+    ['is still being read', [false, true]],
+  ])('follows the link again for an account that arrived on the way and %s', async (_state, then) => {
+    stubTemplateList([FASTQ]);
+    window.history.replaceState(null, '', '/?template=fastq_qc_pipeline&keep=1');
+    const late = vi.fn(async () => true);
+    let arrive!: (opened: boolean) => void;
+    const first = vi.fn(() => new Promise<boolean>(resolve => { arrive = resolve; }));
+    const { rerender } = renderHook(({ ready, load }) => useTemplateDeepLink(ready, load), { initialProps: { ready: true, load: first } });
+    await waitFor(() => expect(first).toHaveBeenCalledOnce());
+    rerender({ ready: then[0], load: late });
+    arrive(false);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    if (!then[0]) {
+      expect(late).not.toHaveBeenCalled();
+      expect(window.location.search).toContain('template=');
+      rerender({ ready: true, load: late });
+    }
+    await waitFor(() => expect(late).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'fastq_qc_pipeline' })));
+    await waitFor(() => expect(window.location.search).toBe('?keep=1'));
+    expect(first).toHaveBeenCalledOnce();
+  });
+
   it('opens the gallery for an unknown id, which says so at its top, until it is closed', async () => {
     window.history.replaceState(null, '', '/?template=nope');
     const loadTemplate = vi.fn(async () => true);

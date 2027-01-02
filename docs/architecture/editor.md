@@ -31,6 +31,9 @@ is laid out, what a tab is, and what the editor knows of a run.
   `hooks`; menus come from `buildMenuItems`, whose rows name commands. Step and inspector share
   `ParamControl`.
 - Nothing opens a dialog by itself at the start. `?template=` is read once.
+- In the hosted editor, links (`?template=`, `?doi=`) and the card of an empty canvas wait until the tabs of the account are restored, or until it
+  is settled that nobody is signed in (`signedOut` of `useCloudConfig`). A missing user alone does not settle it: the sign-in can still be on its way.
+  Clerk says it, or after ten seconds without an answer the editor goes on without an account. What is made then follows the account that signs in later.
 - The editor holds two sign-ins (`auth/authStorage.ts`): the cloud account's, and the one of its own
   backend. A 401 from one never ends the other.
 - Settings go out at once for the first change of a burst and then in bundles (`settings/store.ts`).

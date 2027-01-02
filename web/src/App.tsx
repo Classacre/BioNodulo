@@ -74,7 +74,7 @@ export default function App() {
   // The configuration (/api/config): null until it answered. Host-only polls
   // wait for it, so the hosted editor never asks for what only a host serves;
   // a guest of someone else's host is refused its event stream, queue and status.
-  const { cloudConfig, editorMode, syncClerkIdentity } = useCloudConfig();
+  const { cloudConfig, editorMode, signedOut, syncClerkIdentity } = useCloudConfig();
   const configResolved = cloudConfig !== null;
   const hostGuest = isTunnelGuest(cloudConfig);
   const hostFeaturesEnabled = configResolved && !editorMode && !hostGuest;
@@ -87,15 +87,17 @@ export default function App() {
     registryRestoreFailures: registry.failures, retryRegistryRestore: registry.retry, catalogueError: objectInfoError,
     refreshCatalogue: refreshObjectInfo, cloudLoadFailure: editorMode ? tabs.cloudLoadError : 0, newCloudWorkflow: tabs.newCloudWorkflow, t,
   });
+  // Who is not signed in has no cloud tabs to wait for.
+  const cloudRestored = tabs.cloudRestored || signedOut;
   const boot = useBootSequence({
-    settingsReady, catalogueLoaded: !objectInfoLoading, configResolved, editorMode, cloudRestored: tabs.cloudRestored,
+    settingsReady, catalogueLoaded: !objectInfoLoading, configResolved, editorMode, cloudRestored,
     hostFeaturesEnabled, authUserId: authUser?.id, t,
   });
 
   const canvasRef = useRef<WorkflowCanvasRef>(null);
   const tabsNow = useTabsNow(workflows, activeIndex, tabs.dirtyIds);
   const doi = useDoiFlow({
-    editorMode, configResolved, catalogueLoaded: !objectInfoLoading, cloudRestored: tabs.cloudRestored, objectInfo,
+    editorMode, configResolved, catalogueLoaded: !objectInfoLoading, cloudRestored, objectInfo,
     signedIn: Boolean(authUser), cloudConfig, workflowsRef: tabsNow.workflowsRef, addWorkflow, addCloudWorkflow: tabs.addCloudWorkflow,
     setWorkflow: tabs.setWorkflow, updateWorkflow, saveCloudWorkflowNow: tabs.saveCloudWorkflowNow, canvasRef, t,
   });

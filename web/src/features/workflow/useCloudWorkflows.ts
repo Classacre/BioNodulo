@@ -56,6 +56,10 @@ interface ParkedSession {
   queue: ParkedQueue;
 }
 
+/** The stored copy of a draft that this page has only read: another page may have gone on with it. */
+const newestDraft = (read: WeakSet<OpenWorkflow>, stored: readonly OpenWorkflow[]) => (wf: OpenWorkflow) =>
+  (read.has(wf) && stored.find(item => item.id === wf.id)) || wf;
+
 const NO_SAVE_STATES: CloudSaveStates = {};
 const SIGNED_OUT_DRAFTS_KEY = cloudDraftsKey(SIGNED_OUT_SCOPE);
 
@@ -120,6 +124,8 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   const hiddenWorkflow = useRef(emptyWorkflow());
   // Whether the work stored while no account was known has been opened in this stretch without one.
   const signedOutDraftsOpened = useRef(false);
+  /** Those drafts as they were read: a tab that is changed is another object. */
+  const readDrafts = useRef(new WeakSet<OpenWorkflow>());
   // Per conflicted tab, the creation key of its copy and the content it is for,
   // so asking again for the same copy resolves to the row already created.
   const copyRequests = useRef(new Map<string, { key: string; requestId: string }>());
@@ -186,7 +192,8 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     let arriving: OpenWorkflow[] = [];
     if (!previousScope && scope) {
       const open = new Set(drafts.map(wf => wf.id));
-      arriving = [...drafts, ...readCloudDrafts(SIGNED_OUT_DRAFTS_KEY).filter(wf => !open.has(wf.id))];
+      const stored = readCloudDrafts(SIGNED_OUT_DRAFTS_KEY);
+      arriving = [...drafts.map(newestDraft(readDrafts.current, stored)), ...stored.filter(wf => !open.has(wf.id))];
     }
     if (arriving.length) {
       // Next to the drafts this account already has stored, never in their place.
@@ -419,6 +426,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
       const open = new Set(workflows.map(wf => wf.id));
       const stored = readCloudDrafts(SIGNED_OUT_DRAFTS_KEY).filter(wf => !open.has(wf.id));
       if (stored.length) {
+        for (const wf of stored) readDrafts.current.add(wf);
         setWorkflows(prev => (prev.length === 1 && !isSubstantiveDraft(prev[0]) ? stored : [...prev, ...stored]));
         return;
       }
@@ -428,7 +436,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     // takes the open tab): it stays stored.
     const open = new Set(workflows.map(wf => wf.id));
     const stored = readCloudDrafts(SIGNED_OUT_DRAFTS_KEY);
-    const drafts = [...stored.filter(wf => !open.has(wf.id) && !queue.wasClosed(wf.id)), ...workflows.filter(isSignedOutWork)];
+    const drafts = [...stored.filter(wf => !open.has(wf.id) && !queue.wasClosed(wf.id)), ...workflows.filter(isSignedOutWork).map(newestDraft(readDrafts.current, stored))];
     if (drafts.length) writeCloudDrafts(SIGNED_OUT_DRAFTS_KEY, drafts);
     else if (stored.length) clearCloudDrafts(SIGNED_OUT_DRAFTS_KEY);
   }, [workflows, editorMode, scope, scopeChanging, queue, isSignedOutWork, setWorkflows]);

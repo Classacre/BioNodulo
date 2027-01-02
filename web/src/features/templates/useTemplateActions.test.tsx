@@ -97,6 +97,10 @@ describe('opening a template', () => {
     const { result } = renderHook(() => useTemplateActions(props));
     await act(async () => { await result.current.loadTemplate(template); });
     expect(props.addWorkflow).not.toHaveBeenCalled();
+    // The gallery closes: the choice was the other person's. A link is told, and asks again for the account that is there.
+    await act(async () => { await expect(result.current.loadTemplate(template)).resolves.toBe(true); });
+    await act(async () => { await expect(result.current.loadTemplate(template, 'link')).resolves.toBe(false); });
+    expect(props.addWorkflow).not.toHaveBeenCalled();
   });
 });
 

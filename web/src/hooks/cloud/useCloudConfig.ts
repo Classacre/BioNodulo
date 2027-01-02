@@ -5,7 +5,7 @@
 // account the host verified. A desktop or self-hosted app only records the
 // configuration; its sign-in is useClerkAuth's and desktopOAuth's.
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAtom, useSetAtom } from 'jotai';
 import { takeCloudConfigRequest } from '../../boot';
 import { getUserColor } from '../../auth/userColor';
@@ -21,11 +21,21 @@ import { logError } from '../../state/logging';
 import { isHostedEditorBuild } from '../../hostedBuild';
 import type { ClerkIdentitySync } from './useClerkAuth';
 
+/** How long the hosted editor waits to learn who is signed in before it goes on without an account. */
+export const SIGN_IN_WAIT_MS = 10_000;
+
 export interface UseCloudConfigResult {
   /** The configuration, or null until it is known. */
   cloudConfig: CloudConfig | null;
   /** True when served by the shared stateless editor backend (DB persistence). */
   editorMode: boolean;
+  /**
+   * Nobody is signed in to the hosted editor, and that is settled: Clerk has
+   * loaded without a session, there is no Clerk and the website knows nobody,
+   * or no answer came in SIGN_IN_WAIT_MS. False while it is not known. An
+   * account can still arrive later.
+   */
+  signedOut: boolean;
   syncClerkIdentity: (event: ClerkIdentitySync) => Promise<boolean>;
 }
 
@@ -48,6 +58,7 @@ export function useCloudConfig(): UseCloudConfigResult {
   const identityOwner = useRef<object | null>(null);
   const identityRequest = useRef(0);
   const identityAbort = useRef<AbortController | null>(null);
+  const [nobody, setNobody] = useState(false);
 
   const adoptAccount = useCallback((id: string, name: string) => {
     const user = { id, name, color: getUserColor(id), kind: 'account' as const };
@@ -100,11 +111,18 @@ export function useCloudConfig(): UseCloudConfigResult {
   const syncClerkIdentity = useCallback(async (event: ClerkIdentitySync): Promise<boolean> => {
     const cfg = configRef.current;
     if (!mounted.current || !cfg?.editorMode) return false;
+    if (event.ready && !event.userId) setNobody(true);
     if (identityOwner.current !== event.owner) {
+      // Clerk's first word names the account that /api/me has already read from the cookie: it is
+      // read once more, but nothing that belongs to it starts over meanwhile.
+      const confirmed = !identityOwner.current && event.orgId && event.orgId === cfg.team?.clerkOrgId
+        && event.userId === cfg.user?.clerkUserId;
       identityOwner.current = event.owner;
       identityRequest.current += 1;
       identityAbort.current?.abort();
       identityAbort.current = null;
+      if (confirmed) return event.ready && readIdentity(event);
+      if (event.userId) setNobody(false);
       // Even org→null can select a different server fallback team. Private
       // state stays blocked until that owner has a new authoritative /me.
       setCloudConfig(previous => {
@@ -154,7 +172,8 @@ export function useCloudConfig(): UseCloudConfigResult {
         if (cfg.editorMode && getMcpRuntime() && cfg.user?.id) {
           adoptAccount(cfg.user.clerkUserId || cfg.user.id, cfg.user.name);
         } else if (cfg.editorMode) {
-          void readIdentity();
+          // Without Clerk nobody can sign in after this answer.
+          void readIdentity().then(known => { if (!known && !cfg.clerkPublishableKey) setNobody(true); });
         }
       })
       .catch(err => {
@@ -182,9 +201,18 @@ export function useCloudConfig(): UseCloudConfigResult {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Clerk may be blocked or the website out of reach: what needs no account does not wait for them for ever.
+  const unknown = Boolean(cloudConfig?.editorMode && !cloudConfig.user && !nobody);
+  useEffect(() => {
+    if (!unknown) return;
+    const timer = setTimeout(() => setNobody(true), SIGN_IN_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [unknown]);
+
   return {
     cloudConfig,
     editorMode: Boolean(cloudConfig?.editorMode),
+    signedOut: nobody && !cloudConfig?.user,
     syncClerkIdentity,
   };
 }

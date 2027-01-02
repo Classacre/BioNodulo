@@ -23,7 +23,7 @@ export interface BootSequenceInput {
   /** /api/config has answered (or its fallback is in place). */
   configResolved: boolean;
   editorMode: boolean;
-  /** The hosted editor has restored the person's cloud tabs. */
+  /** The hosted editor has restored the person's cloud tabs, or nobody is signed in who could have any. */
   cloudRestored: boolean;
   /**
    * The configuration is known and names this editor's own host (not the
@@ -40,7 +40,7 @@ export interface BootSequenceInput {
 export interface BootState {
   /**
    * The open tabs are the person's: the configuration is known and, in the
-   * hosted editor, the cloud tabs are restored. Until then an empty canvas
+   * hosted editor, the cloud tabs are restored or nobody is signed in. Until then an empty canvas
    * is not yet an empty workflow, and a template link waits.
    */
   openTabsKnown: boolean;

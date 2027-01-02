@@ -157,9 +157,9 @@ export function useTemplateActions({
     if (source === 'gallery' && !viewer && !await confirmTemplateReplace(template)) return false;
     logTelemetry('template.load', { id: template.id, name: template.name, category: template.category });
     const wf = await fetchTemplateWorkflow(template);
-    if (!wf || storageOwnerRef.current !== storageOwner) {
-      return true;
-    }
+    // The page went to another account meanwhile. A link is then followed there; what was picked in the gallery is not.
+    if (storageOwnerRef.current !== storageOwner) return source !== 'link';
+    if (!wf) return true;
     // A link is followed once the template has arrived: the blank tab it was
     // to fill may have been typed into, or left, meanwhile, and then the
     // template opens in a tab of its own instead. So it does for somebody who
