@@ -4,6 +4,10 @@
 // editor (features/doi/useDoiFlow.ts) supplies the workflow/UI primitives via
 // DoiFlowDeps, which also makes the flow unit-testable with mocked fetches.
 import type { ObjectInfo, Workflow, WorkflowNode } from '../types';
+import { linkedInputs, newNodeSize } from '../features/canvasInput/placement';
+import { sendWithAuthRetry } from '../api/client';
+import { isPrivateAiError } from '../utils/privateAi';
+import type { PaperTerms } from './paperCost';
 import { matchToolToNodeType, slugify, wireSuggestion, type PlacedNode, type SuggestedConnection, type SuggestedNode } from './nodeMatching';
 import '../i18n/locales/en-surfaces/doiFlow';
 
@@ -36,6 +40,8 @@ export const MAX_PDF_BYTES = 4 * 1024 * 1024;
 export interface DoiUploadRequest {
   doi: string;
   paperTitle: string;
+  /** What the analysis of the PDF costs, when it does. */
+  cost?: string;
   /** Why the file chosen before was not taken. */
   refusal?: string;
   onFile: (file: File) => void;
@@ -45,6 +51,12 @@ export interface DoiUploadRequest {
 export interface DoiFlowDeps {
   objectInfo: ObjectInfo;
   signedIn: boolean;
+  /** Asks the person first when the analysis costs credits of their team (paperCost.ts). Null: not now. */
+  agreeToCost: (doi: string) => Promise<PaperTerms | null>;
+  /** Asks again before a PDF is sent for which no cost was shown. */
+  agreeToUploadCost: (doi: string) => Promise<PaperTerms & { agreed: boolean }>;
+  /** Makes a reload of the page read the paper again. */
+  restoreLink: () => void;
   /** Create a DB-backed cloud tab (POST /api/workflows + open). Throws on failure. */
   createCloudTab: (name: string) => Promise<void>;
   /** Append a local (unsaved) tab and focus it. */
@@ -84,8 +96,6 @@ export interface DoiFlowDeps {
 const TOAST_ID = 'doi-flow';
 const WEBSITE_API = '/api';
 
-/** Estimated node sizes for dagre (close to the canvas' rendered cards). */
-const NODE_SIZE = { width: 240, height: 110 };
 const NOTE_SIZE = { width: 320, height: 180 };
 
 function sleep(ms: number): Promise<void> {
@@ -97,6 +107,15 @@ type AnalyzeOutcome =
   | { kind: 'needsUpload'; paper: DoiAnalysisPaper }
   | { kind: 'fail'; message: string; detail?: string };
 
+/** The website's own words for an error, as one line: those of private AI always, others only with a status that is about the file. */
+function errorDetail(error: unknown, aboutTheFile: boolean): string | undefined {
+  if (typeof error !== 'string' || !(aboutTheFile || isPrivateAiError(error))) return undefined;
+  return Array.from(error, char => {
+    const code = char.charCodeAt(0);
+    return code < 32 || code === 127 ? ' ' : char;
+  }).join('').trim().slice(0, isPrivateAiError(error) ? 600 : 200);
+}
+
 function outcomeFromPayload(status: number, value: unknown, doi: string): AnalyzeOutcome {
   const body = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   if (status === 409 && body.needsUpload === true) {
@@ -104,7 +123,7 @@ function outcomeFromPayload(status: number, value: unknown, doi: string): Analyz
     return { kind: 'needsUpload', paper };
   }
   if (status < 200 || status >= 300) {
-    return { kind: 'fail', message: `http-${status}` };
+    return { kind: 'fail', message: `http-${status}`, detail: errorDetail(body.error, false) };
   }
   if (!body.result || typeof body.result !== 'object') return { kind: 'fail', message: 'bad-response' };
   return { kind: 'ok', analysis: body.result as DoiAnalysis };
@@ -176,9 +195,13 @@ async function readAnalysisStream(
   }
 }
 
+/** Has the website refuse the paper when it is not private AI that would read it: the plan ended, or another team is chosen by now. */
+const ONLY_PRIVATE_AI = { 'x-private-ai': 'required' };
+
 async function callAnalyze(
   fetchImpl: typeof fetch,
   doi: string,
+  onlyPrivate: boolean,
   onEvent: (event: Record<string, unknown>) => void,
 ): Promise<AnalyzeOutcome> {
   const controller = new AbortController();
@@ -194,7 +217,7 @@ async function callAnalyze(
   try {
     res = await fetchImpl(`${WEBSITE_API}/ai/analyze`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+      headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...(onlyPrivate ? ONLY_PRIVATE_AI : {}) },
       body: JSON.stringify({ doi }),
       signal: controller.signal,
     });
@@ -217,6 +240,7 @@ async function callUpload(
   fetchImpl: typeof fetch,
   doi: string,
   file: File,
+  onlyPrivate: boolean,
 ): Promise<AnalyzeOutcome> {
   const form = new FormData();
   form.append('file', file);
@@ -225,16 +249,13 @@ async function callUpload(
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 270_000);
   try {
-    const res = await fetchImpl(`${WEBSITE_API}/ai/upload`, { method: 'POST', body: form, signal: controller.signal });
+    // The session can have run out while the person looked for the file.
+    const res = await sendWithAuthRetry(() => fetchImpl(`${WEBSITE_API}/ai/upload`, {
+      method: 'POST', body: form, signal: controller.signal, ...(onlyPrivate ? { headers: ONLY_PRIVATE_AI } : {}),
+    }));
     if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      const detail = [400, 413, 422, 429].includes(res.status) && typeof body.error === 'string'
-        ? Array.from(body.error, char => {
-          const code = char.charCodeAt(0);
-          return code < 32 || code === 127 ? ' ' : char;
-        }).join('').trim().slice(0, 200)
-        : undefined;
-      return { kind: 'fail', message: `upload-http-${res.status}`, detail };
+      const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      return { kind: 'fail', message: `upload-http-${res.status}`, detail: errorDetail(body?.error, [400, 413, 422, 429].includes(res.status)) };
     }
     const body = (await res.json().catch(() => null)) as { result?: DoiAnalysis } | null;
     if (!body?.result) return { kind: 'fail', message: 'bad-response' };
@@ -260,6 +281,7 @@ function failureMessageKey(message: string): string {
   if (message === 'network') return 'doiFlow.errorNetwork';
   if (message === 'timeout') return 'doiFlow.errorNetwork';
   if (message === 'upload-timeout') return 'doiFlow.errorNetwork';
+  if (message.endsWith('http-401')) return 'doiFlow.errorSignIn';
   if (message === 'upload-http-429') return 'doiFlow.errorQuota';
   if (message.startsWith('http-429')) return 'doiFlow.errorQuota';
   if (message.startsWith('http-404')) return 'doiFlow.errorNotFound';
@@ -276,8 +298,15 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
   const stageDelay = deps.stageDelayMs ?? 400;
   const progress = (key: string) => deps.onProgress(t(key));
 
-  notify.loading(t('doiFlow.analyzing'), TOAST_ID);
   progress('doiFlow.stepStart');
+  // Before there is a tab: a person who says not now is left with nothing.
+  let terms = await deps.agreeToCost(doi);
+  if (!terms) {
+    deps.onProgress('');
+    notify.dismiss(TOAST_ID);
+    return;
+  }
+  notify.loading(t('doiFlow.analyzing'), TOAST_ID);
 
   // --- Tab: DB-backed when signed in (auto-save persists the build), local
   // otherwise, with a persistent sign-in-to-save hint.
@@ -297,7 +326,7 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
 
   // --- Analysis, with the closed-access detour through PDF upload.
   progress('doiFlow.stepAnalyze');
-  let outcome = await callAnalyze(fetchImpl, doi, event => {
+  let outcome = await callAnalyze(fetchImpl, doi, terms.private === true, event => {
     if (event.type === 'stage') {
       const stages: Record<string, string> = {
         resolve: 'doiFlow.stepResolve',
@@ -319,10 +348,25 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
   });
   if (outcome.kind === 'needsUpload') {
     progress('doiFlow.stepNeedPdf');
+    const shown = terms;
     const uploaded = await new Promise<AnalyzeOutcome>((resolve) => {
+      const upload = async (file: File) => {
+        if (!terms?.uploadCost) {
+          const { agreed, ...now } = await deps.agreeToUploadCost(doi);
+          terms = now;
+          if (!agreed) {
+            // Back to the window, which names the cost now.
+            deps.setUploadRequest({ ...request, cost: now.uploadCost });
+            return;
+          }
+        }
+        progress('doiFlow.stepAnalyzeUpload');
+        resolve(await callUpload(fetchImpl, doi, file, terms.private === true));
+      };
       const request: DoiUploadRequest = {
         doi,
         paperTitle: outcome.kind === 'needsUpload' ? outcome.paper.title ?? doi : doi,
+        cost: shown.uploadCost,
         onFile: (file) => {
           if (file.size > MAX_PDF_BYTES) {
             // Nothing was sent: another file can still be chosen.
@@ -330,8 +374,7 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
             return;
           }
           deps.setUploadRequest(null);
-          progress('doiFlow.stepAnalyzeUpload');
-          void callUpload(fetchImpl, doi, file).then(resolve);
+          void upload(file);
         },
         onCancel: () => {
           deps.setUploadRequest(null);
@@ -352,11 +395,14 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
       notify.dismiss(TOAST_ID);
       return;
     }
-    const failureHint = outcome.detail || (outcome.message === 'upload-timeout'
-      ? t('doiFlow.uploadTimeoutHint')
-      : t('doiFlow.errorHint'));
+    const signIn = outcome.message.endsWith('http-401');
+    if (signIn) deps.restoreLink();
+    const failureHint = outcome.detail || t(signIn ? 'doiFlow.errorSignInHint'
+      : outcome.message === 'upload-timeout' ? 'doiFlow.uploadTimeoutHint' : 'doiFlow.errorHint');
+    // An error of private AI says itself what happened and what to do next.
+    const ownWords = isPrivateAiError(outcome.detail);
     notify.error(
-      t(failureMessageKey(outcome.message)),
+      t(ownWords ? 'doiFlow.errorGeneric' : failureMessageKey(outcome.message)),
       TOAST_ID,
       failureHint,
     );
@@ -366,7 +412,7 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
       nodes: [
         ...wf.nodes,
         makeNoteNode(
-          `${t('doiFlow.errorNote')}\n\n${failureHint}`,
+          ownWords ? failureHint : `${t(signIn ? 'doiFlow.errorSignIn' : 'doiFlow.errorNote')}\n\n${failureHint}`,
           [100, 100],
           'error',
           t('doiFlow.errorNoteTitle'),
@@ -445,7 +491,10 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
   // dagre is loaded with the first DOI import, not with the editor.
   const { dagreLayout } = await import('../utils/dagreLayout');
   const positions = dagreLayout(
-    planned.map((p) => ({ id: p.node.id, ...NODE_SIZE })),
+    planned.map(({ node }) => ({
+      id: node.id,
+      ...newNodeSize(node, deps.objectInfo[node.type], linkedInputs(allEdges, node.id)),
+    })),
     allEdges.map((e) => ({ from: e.from.node, to: e.to.node })),
     { direction: 'LR', nodeSep: 60, rankSep: 140 },
   );

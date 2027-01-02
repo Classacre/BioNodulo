@@ -63,7 +63,7 @@ def install_codex(*, mode: str, url: str, env: dict[str, str] | None = None) -> 
         block = ("[mcp_servers.bionodulo]\n"
                  f"command = {json.dumps(command)}\n"
                  f"args = {json.dumps(args)}\n"
-                 "startup_timeout_sec = 30\ntool_timeout_sec = 120\n\n"
+                 "startup_timeout_sec = 30\ntool_timeout_sec = 300\n\n"
                  "[mcp_servers.bionodulo.env]\n"
                  + "".join(f"{key} = {json.dumps(value)}\n" for key, value in (env or {}).items()))
     updated = (body + "\n\n" if body else "") + block

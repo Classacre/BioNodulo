@@ -7,7 +7,13 @@ import { addSurfaceStrings } from '../../surfaceStrings';
 export default addSurfaceStrings({
   doiFlow: {
     analyzing: 'Analysing paper…',
+    askNotNow: 'Not now',
+    askStart: 'Start',
+    askTitle: 'Analyse {{doi}}?',
     building: 'Building workflow…',
+    cost: 'Private AI reads this paper. That costs about {{credits}} credits of your team.',
+    costStored: 'A paper that was read before costs nothing.',
+    costUnknown: 'If your team has private AI, it reads this paper, and that may cost credits of your team.',
     doneMessage: 'Review unmatched steps, inputs, and parameters before running.',
     doneTitle: 'Workflow draft built',
     errorGeneric: 'We could not build a workflow from this paper.',
@@ -17,6 +23,8 @@ export default addSurfaceStrings({
     errorNote: 'This DOI could not be turned into a workflow automatically.\n\nTry another paper, or open the DOI link again and upload the PDF when asked.',
     errorNoteTitle: 'Analysis failed',
     errorQuota: 'Too many paper analyses right now. Wait a moment and try again.',
+    errorSignIn: 'Your sign-in could not be read.',
+    errorSignInHint: 'Reload the page to read this paper again.',
     guestBannerMessage: 'Sign in to save the workflow to your workspace.',
     guestBannerTitle: 'You are building as a guest',
     interruptedHint: 'The workflow tab was closed or became unavailable. Open the DOI link again to retry.',
@@ -46,6 +54,8 @@ export default addSurfaceStrings({
     summaryNoteTitle: 'Paper summary',
     tabAnalysing: 'Analysing paper…',
     tabCancelled: 'Paper analysis cancelled',
+    uploadCost: 'Private AI reads the PDF. That costs about {{credits}} credits of your team.',
+    uploadCostUnknown: 'If your team has private AI, it reads the PDF, and that may cost credits of your team.',
     uploadTimeoutHint: 'The PDF analysis timed out. Please try uploading it again.',
   },
 });

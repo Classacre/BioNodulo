@@ -49,7 +49,7 @@ describe('settings schema', () => {
       }
     }
     // Toggled from commands, menus or dialogs.
-    expect(withoutRow).toEqual(['bionodulo.showMinimap', 'bionodulo.linksHidden', 'bionodulo.collab.enabled']);
+    expect(withoutRow).toEqual(['bionodulo.ai.assistantModel', 'bionodulo.showMinimap', 'bionodulo.linksHidden', 'bionodulo.collab.enabled']);
     for (const entry of entries) {
       if (!getSettingDefinition(entry.key)) expect(entry.type, entry.key).toBe('custom');
     }

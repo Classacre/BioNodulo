@@ -2,14 +2,31 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test, type EditorHost } from '../fixtures';
-import { expectContrast, expectInside, expectNoOverlap, resizeTo, settled } from './look';
+import { expectContrast, expectInside, expectNoOverlap, expectTextNotClipped, resizeTo, settled } from './look';
 
 // The assistant's chat as it is seen: an answer shows what was said with one
-// line under it, and the "i" in the message field says where a message goes.
+// line under it, the "i" in the message field says where a message goes, and a
+// team with private AI chooses its model beside the field.
 
 const OUT = fileURLToPath(new URL('../../test-results/ux/assistant-chat/', import.meta.url));
 
-const SENTENCE = 'This assistant sends your messages, your workflow, attached files and the files and logs it reads to third-party AI providers on free tiers. Their terms may allow them to use this to improve their models. Do not send personal or confidential data.';
+const SENTENCE = 'This assistant sends your messages, your workflow, attached files and the files and logs it reads to third-party AI providers on free tiers. Their terms may allow them to use this to improve their models. Do not send personal or confidential data. When it searches the literature, it sends search words to public databases such as PubMed.';
+
+const PRIVATE_SENTENCE = 'This assistant sends your messages, your workflow, attached files and the files and logs it reads to private AI. Nothing is stored there, and nobody trains on it. Do not send data about identifiable patients. When it searches the literature, it sends search words to public databases such as PubMed.';
+
+const CREDITS = { remaining: 4000, monthlyCredits: 5000, usedCredits: 1000, plan: 'team' };
+/** As long as the website's list, with the longest names and both ends of the prices. */
+const MODELS = [
+  { id: 'bionodulo-private-claude-sonnet', name: 'Claude Sonnet 5.5', maker: 'Anthropic', creditsPerAnswer: 15 },
+  { id: 'bionodulo-private-claude-opus', name: 'Claude Opus 5.5', maker: 'Anthropic', creditsPerAnswer: 40 },
+  { id: 'bionodulo-private-gpt-sol', name: 'GPT Sol', maker: 'OpenAI', creditsPerAnswer: 22 },
+  { id: 'bionodulo-private-gpt-sol-long', name: 'GPT Sol with a longer name', maker: 'OpenAI', creditsPerAnswer: 9 },
+  { id: 'bionodulo-private-grok', name: 'Grok 5', maker: 'xAI', creditsPerAnswer: 12 },
+  { id: 'bionodulo-private-kimi', name: 'Kimi K3 Thinking', maker: 'Moonshot AI', creditsPerAnswer: 4 },
+  { id: 'bionodulo-private-glm', name: 'GLM 5.5', maker: 'Z.ai', creditsPerAnswer: 2 },
+  { id: 'bionodulo-private-glm-air', name: 'GLM 5.5 Air', maker: 'Z.ai', creditsPerAnswer: 1 },
+];
+const PRIVATE_AI = { private: true, models: MODELS };
 
 const THEMES = [
   { palette: 'light', size: { width: 1280, height: 800 } },
@@ -52,6 +69,7 @@ async function holdTheStream(page: Page) {
     window.fetch = (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (!url.includes('/api/ai/chat/stream')) return real(input, init);
+      (window as unknown as { asked: unknown }).asked = JSON.parse(String(init?.body));
       const encoder = new TextEncoder();
       let controller!: ReadableStreamDefaultController<Uint8Array>;
       const body = new ReadableStream<Uint8Array>({ start(c) { controller = c; } });
@@ -104,9 +122,9 @@ async function shoot(page: Page, name: string) {
 const box = async (locator: Locator) => (await locator.boundingBox())!;
 
 /** The tooltip is whole inside the window and holds the sentence and nothing else. */
-async function expectWholeTooltip(page: Page) {
+async function expectWholeTooltip(page: Page, sentence = SENTENCE) {
   const tooltip = page.getByRole('tooltip');
-  await expect(tooltip).toHaveText(SENTENCE);
+  await expect(tooltip).toHaveText(sentence);
   await expect.poll(async () => tooltip.evaluate(el => {
     const r = el.getBoundingClientRect();
     return getComputedStyle(el).visibility === 'visible' && r.left >= 0 && r.top >= 0
@@ -269,4 +287,147 @@ for (const { palette, size } of THEMES) {
     await expect(page.getByRole('tooltip')).toHaveCount(0);
     await expect(page.locator('.ai-popout')).toBeVisible();
   });
+
+  test(`a team with private AI chooses its model in the message row (${palette}, ${size.width})`, async ({ editorHost, page }) => {
+    let assistant: unknown = PRIVATE_AI;
+    editorHost.api({ '/billing/credits': () => ({ ...CREDITS, assistant }) });
+    // The narrowest drawer.
+    await openChat(editorHost, page, palette, 1280, 320);
+    const button = chat(page).getByRole('button', { name: 'Claude Sonnet 5.5' });
+    const menu = page.getByRole('menu', { name: 'Choose the model' });
+    await expect(button).toBeVisible();
+
+    /** Nothing in the row lies over anything else or is cut, and the field keeps room to write in. */
+    const expectTidyRow = async (model: Locator) => {
+      const row = chat(page).locator('.ai-input-row');
+      const parts = [row.getByTitle('Attach a file'), model, field(page), row.getByRole('button', { name: 'Send' })];
+      for (const [index, part] of parts.entries()) {
+        await expectInside(part, chat(page).locator('.ai-drawer-footer'));
+        for (const other of parts.slice(index + 1)) await expectNoOverlap(part, other);
+      }
+      await expectTextNotClipped(model.locator('span').first());
+      await expectContrast(model, 4.5);
+      expect((await box(field(page))).width).toBeGreaterThan(200);
+    };
+    /** The open menu is whole inside the window, clear of its button, and every model in it can be read and reached. */
+    const expectWholeMenu = async (chosen: string) => {
+      const rows = menu.getByRole('menuitemradio');
+      const note = menu.getByText('Private AI. Nothing you send is stored.');
+      await expect(rows).toHaveText(MODELS.map(({ name, maker, creditsPerAnswer: n }) => `${name} ${maker} about ${n} credit${n === 1 ? '' : 's'} an answer`));
+      const checked = menu.getByRole('menuitemradio', { checked: true });
+      await expect(checked).toHaveAccessibleName(new RegExp(`^${chosen}`));
+      await expect(checked).toBeFocused();
+      const [at, window] = [await box(menu), page.viewportSize()!];
+      expect(at.x >= 0 && at.y >= 0 && at.x + at.width <= window.width && at.y + at.height <= window.height).toBe(true);
+      await expectNoOverlap(menu, chat(page).locator('.ai-model-button'));
+      expect(await menu.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.keyboard.press('Home');
+      for (let index = 0; index < MODELS.length; index += 1) {
+        const row = rows.nth(index);
+        await expect(row).toBeFocused();
+        await expectInside(row, menu);
+        await expectNoOverlap(row, note);
+        await expectTextNotClipped(row.locator('.ai-model-option'));
+        for (const text of await row.locator('.ai-model-maker, .ai-model-cost').all()) await expectContrast(text, 4.5);
+        await page.keyboard.press('ArrowDown');
+      }
+      // Round again: the first one is back in sight.
+      await expect(rows.first()).toBeFocused();
+      await expectInside(rows.first(), menu);
+      await expectInside(note, menu);
+      await expectContrast(note, 4.5);
+    };
+
+    await expectTidyRow(button);
+    await shoot(page, `private-${palette}-narrow`);
+    await button.click();
+    await expectWholeMenu('Claude Sonnet 5.5');
+    await shoot(page, `private-${palette}-narrow-menu`);
+    // Escape is the menu's: the drawer stays, and the focus is back on the button.
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(button).toBeFocused();
+    await mark(page).hover();
+    await expectWholeTooltip(page, PRIVATE_SENTENCE);
+    await shoot(page, `private-${palette}-narrow-tooltip`);
+    await page.mouse.move(5, 300);
+
+    // By the keyboard: open at the chosen model, down, choose.
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    const chosen = chat(page).getByRole('button', { name: 'Claude Opus 5.5' });
+    await expect(chosen).toBeFocused();
+    await expectTidyRow(chosen);
+    // A phone, and a window so low that the models have to scroll.
+    for (const small of [{ width: 375, height: 667 }, { width: 420, height: 420 }]) {
+      await resizeTo(page, small);
+      await expectTidyRow(chosen);
+      await chosen.click();
+      await expectWholeMenu('Claude Opus 5.5');
+      await shoot(page, `private-${palette}-${small.width}x${small.height}-menu`);
+      await page.keyboard.press('Escape');
+    }
+    await resizeTo(page, size);
+
+    await chat(page).getByTitle('Open in window').click();
+    await expect(page.locator('.ai-popout')).toBeVisible();
+    await expectTidyRow(chosen);
+    await shoot(page, `private-${palette}-${size.width}-popout`);
+    await chosen.click();
+    await expectWholeMenu('Claude Opus 5.5');
+    await shoot(page, `private-${palette}-${size.width}-popout-menu`);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.ai-popout')).toBeVisible();
+
+    // The question names the model and the team. Private AI refuses, because the plan has ended: its own words, and the
+    // account is asked again, so the button goes and the "i" says what holds now.
+    await ask(page);
+    expect(await page.evaluate(() => (window as unknown as { asked: unknown }).asked))
+      .toMatchObject({ assistant_model: 'bionodulo-private-claude-opus', team_id: 't1' });
+    assistant = { private: false, models: [] };
+    const refused = 'Private AI: this team is not on a paid plan, so it has no private AI. Nothing was sent.';
+    await send(page, { type: 'error', content: refused, status: 'error' });
+    await end(page);
+    await expect(answer(page).getByRole('alert')).toHaveText(refused);
+    await expect(chat(page).locator('.ai-model-button')).toHaveCount(0);
+    await expect(mark(page)).toHaveAccessibleDescription(SENTENCE);
+    await shoot(page, `private-${palette}-${size.width}-ended`);
+  });
 }
+
+test('the chosen model is still chosen after a reload, and a team without private AI has no button', async ({ editorHost, page }) => {
+  let assistant: unknown = PRIVATE_AI;
+  editorHost.api({ '/billing/credits': () => ({ ...CREDITS, assistant }) });
+  // The fixture empties the settings at each load; this page keeps them.
+  await page.addInitScript(() => {
+    const kept = sessionStorage.getItem('kept-settings');
+    if (kept) localStorage.setItem('bionodulo.settings', kept);
+  });
+  await openChat(editorHost, page, 'light', 1280, 320);
+  await chat(page).getByRole('button', { name: 'Claude Sonnet 5.5' }).click();
+  await page.getByRole('menuitemradio', { name: /^Claude Opus 5\.5/ }).click();
+  await expect(chat(page).getByRole('button', { name: 'Claude Opus 5.5' })).toBeVisible();
+
+  const reload = async () => {
+    await page.evaluate(() => sessionStorage.setItem('kept-settings', localStorage.getItem('bionodulo.settings')!));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('#bn-boot').waitFor({ state: 'detached' });
+    await page.locator('.topbar .btn-ai').click();
+    await expect(field(page)).toBeVisible();
+  };
+  await reload();
+  await expect(chat(page).getByRole('button', { name: 'Claude Opus 5.5' })).toBeVisible();
+
+  assistant = { private: false, models: [] };
+  const answered = page.waitForResponse('**/api/billing/credits');
+  await reload();
+  await answered;
+  await expect(mark(page)).toHaveAccessibleDescription(SENTENCE);
+  await expect(chat(page).locator('.ai-model-button')).toHaveCount(0);
+  // Everything in one line, as before.
+  const [clip, sent] = [await box(chat(page).getByTitle('Attach a file')), await box(chat(page).getByRole('button', { name: 'Send' }))];
+  expect(Math.abs(clip.y - sent.y)).toBeLessThan(1);
+  await shoot(page, 'free-light-narrow');
+});

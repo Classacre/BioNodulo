@@ -39,6 +39,20 @@ class CloudClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {"id": "test"})
         self.assertEqual(requests[0].headers["authorization"], "Bearer test-token")
 
+    async def test_one_call_may_wait_longer_than_the_client_does(self):
+        waits = []
+        real_client = httpx.AsyncClient
+
+        def client_factory(**kwargs):
+            waits.append(kwargs["timeout"])
+            return real_client(**kwargs, transport=httpx.MockTransport(lambda _request: httpx.Response(200, json={"ok": True})))
+
+        client = CloudClient("https://example.test", None)
+        with patch("bionodulo_mcp.client.httpx.AsyncClient", side_effect=client_factory):
+            await client.post("/api/slow", json={}, timeout=290)
+            await client.get("/api/quick")
+        self.assertEqual(waits, [290, 60.0])
+
     async def test_network_failure_returns_safe_api_error(self):
         client = AsyncMock()
         client.__aenter__.return_value = client

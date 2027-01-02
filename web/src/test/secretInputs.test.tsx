@@ -209,6 +209,13 @@ describe('a workflow as text', () => {
     expect(JSON.stringify(workflow)).toBe(before);
   });
 
+  it('hides the keys in the steps the assistant adds together', () => {
+    const steps = [{ name: 'ask', type: 'service', params: { api_key: KEY, pin: '1234', region: 'eu-west-1' } }];
+    expect(hideSecrets({ steps, links: [] }, catalogue)).toEqual({
+      steps: [{ name: 'ask', type: 'service', params: { api_key: '***', pin: '***', region: 'eu-west-1' } }], links: [],
+    });
+  });
+
   it('is shown, copied and downloaded without its keys by the export dialog, which says so', async () => {
     const writeText = vi.fn();
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });

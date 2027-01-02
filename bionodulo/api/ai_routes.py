@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from bionodulo.ai.assistant import ChatStep, chat_with_tools
+from bionodulo.ai.runtime import TurnError
 from bionodulo.ai.skills import list_skills
 from bionodulo.ai.hosted import (
     HOSTED_MODEL,
@@ -27,6 +28,7 @@ from bionodulo.api.app_state import app_state, setting_literal
 from bionodulo.api.rate_limits import limiter
 from bionodulo.api.routes.audit import log_run
 from bionodulo.api.schemas import AIChatRequest
+from bionodulo.contract.headers import TEAM_HEADER
 
 ai_router = APIRouter()
 
@@ -46,15 +48,31 @@ def _step_payload(step: ChatStep) -> dict[str, Any]:
     }
 
 
-def _chat_error(exc: Exception, api_base: str | None) -> str:
+def _chat_error(exc: Exception, model: str | None, api_base: str | None) -> str:
     if isinstance(exc, asyncio.TimeoutError):
         return "The assistant timed out. Review its activity and try a smaller request."
-    if api_base == hosted_api_base():
-        return friendly_hosted_error(exc)
+    if isinstance(exc, TurnError):
+        return str(exc)
+    if api_base == hosted_api_base(model):
+        return friendly_hosted_error(exc, model)
     return f"AI error: {exc}"
 
 
-def _llm_runtime_settings(request: Request, body: AIChatRequest) -> tuple[str, str | None, str | None, str | None, float, int]:
+def _hosted_settings(body: AIChatRequest, token: str) -> tuple[str, str, str, str, dict[str, str]]:
+    """Provider, model, key, address and headers of a request the hosted assistant answers.
+
+    The request may name one of the website's private models and the team the
+    person works in. The website decides what they are worth: it refuses a team
+    the person is no member of, and a private model for a team that has none.
+    """
+    headers = {TEAM_HEADER: body.team_id} if body.team_id else {}
+    model = body.assistant_model or HOSTED_MODEL
+    return HOSTED_PROVIDER, model, token, hosted_api_base(model), headers
+
+
+def _llm_runtime_settings(
+    request: Request, body: AIChatRequest,
+) -> tuple[str, str | None, str | None, str | None, dict[str, str], float, int]:
     if app_state(request).cloud_settings.editor_mode:
         # The website supplies the authenticated caller's token separately from
         # AWS SigV4 Authorization. Never use shared settings/provider secrets or
@@ -64,7 +82,7 @@ def _llm_runtime_settings(request: Request, body: AIChatRequest) -> tuple[str, s
         })
         if not token or not is_hosted_enabled():
             raise HTTPException(status_code=401, detail=hosted_unavailable_reason())
-        return HOSTED_PROVIDER, HOSTED_MODEL, token, hosted_api_base(), 0.2, 4096
+        return *_hosted_settings(body, token), 0.2, 4096
 
     provider = str(body.provider or setting_literal(request, "bionodulo.llm.provider", "openai") or "openai")
     model_value = body.model or setting_literal(request, "bionodulo.llm.model", None)
@@ -73,6 +91,7 @@ def _llm_runtime_settings(request: Request, body: AIChatRequest) -> tuple[str, s
     api_key = str(api_key_value).strip() or None
     api_base_value = setting_literal(request, "bionodulo.llm.baseUrl", None)
     api_base = str(api_base_value).strip() if api_base_value else None
+    headers: dict[str, str] = {}
 
     if provider.lower() == "litellm":
         api_key = api_key or os.environ.get("LITELLM_API_KEY") or None
@@ -80,16 +99,13 @@ def _llm_runtime_settings(request: Request, body: AIChatRequest) -> tuple[str, s
 
     # Hosted assistant. Chosen only when the user has not configured a key of
     # their own, so "bring your own key" always wins and never silently routes
-    # someone's prompts through our cloud. The model is pinned to the neutral
-    # hosted label: the proxy substitutes the real hosted model, whose identity
-    # is never exposed to the app.
+    # someone's prompts through our cloud. A model or provider of the settings
+    # or the request counts for nothing then: who answers is the website's
+    # decision, or a private model of the person's team.
     if api_key is None and not api_base and is_hosted_enabled():
         token = bearer_from_headers(request.headers)
         if token:
-            provider = HOSTED_PROVIDER
-            model = HOSTED_MODEL
-            api_key = token
-            api_base = hosted_api_base()
+            provider, model, api_key, api_base, headers = _hosted_settings(body, token)
 
     temperature_value = setting_literal(request, "bionodulo.llm.temperature", 0.2)
     try:
@@ -111,7 +127,7 @@ def _llm_runtime_settings(request: Request, body: AIChatRequest) -> tuple[str, s
     if not api_key and provider.lower() not in {"custom", "litellm", "mock"}:
         raise HTTPException(status_code=401, detail=hosted_unavailable_reason())
 
-    return provider, model, api_key, api_base, temperature, max_tokens
+    return provider, model, api_key, api_base, headers, temperature, max_tokens
 
 
 def _chat_kwargs(request: Request, body: AIChatRequest) -> dict[str, Any]:
@@ -121,7 +137,7 @@ def _chat_kwargs(request: Request, body: AIChatRequest) -> dict[str, Any]:
     is answered with a 401 rather than an error inside the stream.
     """
     state = app_state(request)
-    provider, model, api_key, api_base, temperature, max_tokens = _llm_runtime_settings(request, body)
+    provider, model, api_key, api_base, headers, temperature, max_tokens = _llm_runtime_settings(request, body)
     return {
         "user_message": body.message,
         "workflow": body.workflow,
@@ -131,6 +147,7 @@ def _chat_kwargs(request: Request, body: AIChatRequest) -> dict[str, Any]:
         "model": model,
         "api_key": api_key,
         "api_base": api_base,
+        "extra_headers": headers,
         "temperature": temperature,
         "max_tokens": max_tokens,
         "registry": state.registry,
@@ -160,7 +177,7 @@ async def ai_chat_stream(request: Request, body: AIChatRequest) -> Any:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                queue.put_nowait(ChatStep(type="error", content=_chat_error(exc, chat_kwargs["api_base"]), status="error"))
+                queue.put_nowait(ChatStep(type="error", content=_chat_error(exc, chat_kwargs["model"], chat_kwargs["api_base"]), status="error"))
             finally:
                 queue.put_nowait(None)
 

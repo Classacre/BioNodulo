@@ -157,7 +157,9 @@ async def get_credit_balance() -> Any:
     """Get the team's credit balance and plan.
 
     Returns monthlyCredits, usedCredits, remaining, percentUsed, the plan
-    name, and the AI paper-analysis quota (aiAnalysisQuota/aiAnalysisUsed).
+    name, the AI paper-analysis quota (aiAnalysisQuota/aiAnalysisUsed), and
+    who answers the hosted AI (assistant: whether it is private AI, and its
+    models with their maker and what an answer of each costs in credits).
     """
     return await _cloud_client().get("/api/billing/credits")
 
@@ -165,7 +167,7 @@ async def get_credit_balance() -> Any:
 @_cloud_registration(mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True}))
 @_guard
 async def get_credit_usage() -> Any:
-    """Get the team's credit ledger: runs, stored files, data sent out, grants and top-ups."""
+    """Get the team's credit ledger: runs, private AI, stored files, data sent out, grants and top-ups."""
     return await _cloud_client().get("/api/billing/usage")
 
 
@@ -682,6 +684,10 @@ async def get_ai_analysis(
     return await _cloud_client().get("/api/ai/status", params=params)
 
 
+#: The website ends an answer itself after 280 seconds. One that is given up before is charged all the same.
+AI_ANSWER_SECONDS = 290
+
+
 @_cloud_registration(mcp.tool(annotations={"openWorldHint": True, "idempotentHint": False}))
 @_guard
 async def chat_with_bionodulo_ai(
@@ -691,20 +697,28 @@ async def chat_with_bionodulo_ai(
 ) -> Any:
     """Send a chat message to the hosted BioNodulo AI (OpenAI-compatible).
 
-    Free for signed-in users subject to a global daily quota.
+    Who answers depends on the plan. On the free plan free services of third
+    parties do, at no cost; they may keep what they are sent and train on it.
+    On a paid plan private AI does: nothing is stored, and every answer costs
+    credits of the team. Without BIONODULO_TEAM_ID a paid team of the user pays.
 
     Args:
         message: The user message.
         system_prompt: Optional system prompt.
-        model: Model name; the service always reports 'bionodulo-ai'.
+        model: 'bionodulo-ai' leaves the choice to the service. On a paid plan
+            also the id of a model that get_credit_balance lists (assistant).
     """
     messages: list[dict[str, str]] = []
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt})
     messages.append({"role": "user", "content": message})
+    # Only private AI answers at the address of its own: a website from before it does
+    # not know that address, and would have a free service answer at the other one.
+    private = "private/" if model.startswith("bionodulo-private-") else ""
     return await _cloud_client().post(
-        "/api/ai/proxy/v1/chat/completions",
+        f"/api/ai/proxy/{private}v1/chat/completions",
         json={"model": model, "messages": messages, "stream": False},
+        timeout=AI_ANSWER_SECONDS,
     )
 
 

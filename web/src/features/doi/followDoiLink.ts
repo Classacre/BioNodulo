@@ -4,12 +4,14 @@ import type { Dispatch, SetStateAction } from 'react';
 import { cloudWriteContext, createCloudWorkflow } from '../../api/website';
 import type { DoiTelemetry } from '../../components/layout/status-island/DoiTelemetryPanel';
 import { runDoiFlow, type DoiUploadRequest } from '../../doi/doiFlow';
+import { agreeToPaperCost, agreeToUploadCost } from '../../doi/paperCost';
 import '../../i18n/locales/en-surfaces/doiFlow';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
 import type { Workflow } from '../../types';
 import { createWorkflowId } from '../../utils/workflowId';
 import { saveMarks } from '../auditLog/saveMarks';
+import { workflowDocuments } from '../workflow/documents';
 import type { DoiFlowHost } from './useDoiFlow';
 
 function emptyWorkflow(name: string): Workflow {
@@ -19,32 +21,57 @@ function emptyWorkflow(name: string): Workflow {
   };
 }
 
-export function followDoiLink(doi: string, host: DoiFlowHost, { setTelemetry, setUploadRequest }: {
+/** Puts ?doi= back into the address, so that the reload the person is asked for reads the paper again. */
+function restoreDoiLink(doi: string): void {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('from-doi');
+  url.searchParams.set('doi', doi);
+  window.history.replaceState(null, '', url);
+}
+
+/** How long a tab waits for an account that is being read anew. */
+const ACCOUNT_WAIT_MS = 15_000;
+
+/** `hostRef` holds the host as it is now: the account, and the queue that saves for it, can be new ones after a question to the person. */
+export function followDoiLink(doi: string, hostRef: { readonly current: DoiFlowHost }, { setTelemetry, setUploadRequest }: {
   setTelemetry: Dispatch<SetStateAction<DoiTelemetry>>;
   setUploadRequest: (request: DoiUploadRequest | null) => void;
 }): void {
-  const {
-    editorMode, objectInfo, signedIn, cloudConfig, workflowsRef, addWorkflow, addCloudWorkflow, setWorkflow, updateWorkflow,
-    saveCloudWorkflowNow, canvasRef, t,
-  } = host;
+  const { objectInfo, workflowsRef, addWorkflow, setWorkflow, updateWorkflow, canvasRef, t } = hostRef.current;
   let doiTabId: string | undefined;
   let doiCloudTabId: string | undefined;
   let doiPhase = 'starting';
+  /** The tab under the id it has by now: a guest's work gets a row, and its id, when the guest signs in meanwhile. */
+  const tabId = () => doiTabId && workflowDocuments.currentId(doiTabId);
   const targetIndex = () => {
-    if (!doiTabId) throw new Error('DOI workflow tab is unavailable');
-    const index = workflowsRef.current.findIndex(wf => wf.id === doiTabId);
+    const id = tabId();
+    if (!id) throw new Error('DOI workflow tab is unavailable');
+    const index = workflowsRef.current.findIndex(wf => wf.id === id);
     if (index < 0) throw new Error('DOI workflow tab was closed');
     return index;
   };
   const settle = (result: DoiTelemetry['result']) => setTelemetry(prev => ({ ...prev, active: false, result }));
   void runDoiFlow(doi, {
     objectInfo,
-    // In editor mode, try the cookie-authenticated cloud endpoint even if
-    // /api/me has not yet populated authUser. A genuine guest falls back.
-    signedIn: signedIn || editorMode,
+    // The flow starts once it is settled whether there is an account.
+    signedIn: Boolean(hostRef.current.cloudConfig?.user),
+    agreeToCost: async (paper) => {
+      doiPhase = 'asking';
+      const terms = await agreeToPaperCost(paper, { signedIn: hostRef.current.signedIn, t });
+      // A session that is renewed meanwhile takes the account away for a moment: a tab made then would be nobody's.
+      for (let waited = 0; terms && !hostRef.current.cloudRestored && waited < ACCOUNT_WAIT_MS; waited += 100) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      // The time the person took to answer is none of the model's.
+      if (terms) setTelemetry(prev => ({ ...prev, startedAt: Date.now() }));
+      return terms;
+    },
+    agreeToUploadCost: paper => agreeToUploadCost(paper, { signedIn: hostRef.current.signedIn, t }),
+    restoreLink: () => restoreDoiLink(doi),
     createCloudTab: async (name) => {
       doiPhase = 'creating-cloud-tab';
       try {
+        const { cloudConfig, addCloudWorkflow } = hostRef.current;
         const context = cloudWriteContext(cloudConfig?.user?.id, cloudConfig?.team?.id);
         if (!context) throw new Error('Cloud write identity unavailable');
         const created = await createCloudWorkflow(name, context);
@@ -67,16 +94,20 @@ export function followDoiLink(doi: string, host: DoiFlowHost, { setTelemetry, se
     },
     assertTargetTabOpen: () => { targetIndex(); },
     setWorkflow: (updater) => setWorkflow(targetIndex(), updater),
-    noteAssistant: () => { if (doiTabId) saveMarks.note(doiTabId, 'assistant'); },
+    noteAssistant: () => {
+      const id = tabId();
+      if (id) saveMarks.note(id, 'assistant');
+    },
     persistWorkflow: async () => {
       doiPhase = 'saving';
       const target = workflowsRef.current[targetIndex()];
       if (!doiCloudTabId) return;
       if (!target || target.id !== doiCloudTabId) throw new Error('DOI workflow tab is unavailable');
-      await saveCloudWorkflowNow(target);
+      await hostRef.current.saveCloudWorkflowNow(target);
     },
     frameWorkflow: () => {
-      if (doiTabId) canvasRef.current?.frameWorkflow(doiTabId);
+      const id = tabId();
+      if (id) canvasRef.current?.frameWorkflow(id);
     },
     setUploadRequest,
     onProgress: (line) => {
@@ -109,7 +140,8 @@ export function followDoiLink(doi: string, host: DoiFlowHost, { setTelemetry, se
         settle('cancelled');
         toast.dismiss(id);
       },
-      guestBanner: () => toast.show({
+      // Clerk can know the person before the website has said who it is.
+      guestBanner: () => hostRef.current.signedIn || toast.show({
         id: 'doi-guest-banner',
         tone: 'info',
         dismissible: true,
@@ -119,7 +151,7 @@ export function followDoiLink(doi: string, host: DoiFlowHost, { setTelemetry, se
     },
     t,
   }).catch((error: unknown) => {
-    const tabPresent = Boolean(doiTabId && workflowsRef.current.some(wf => wf.id === doiTabId));
+    const tabPresent = workflowsRef.current.some(wf => wf.id === tabId());
     const reason = error instanceof Error && error.message.startsWith('DOI workflow tab')
       ? error.message : error instanceof Error ? error.name : 'UnknownError';
     logError('doi.flow', new Error(`phase=${doiPhase}; reason=${reason}; targetPresent=${tabPresent}`));

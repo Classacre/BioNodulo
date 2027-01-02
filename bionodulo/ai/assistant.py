@@ -19,8 +19,9 @@ import time
 from typing import Any, Awaitable, Callable
 from uuid import uuid4
 
+from bionodulo.ai.hosted import HOSTED_MODEL, PRIVATE_AI_MARK, is_private_model, may_be_private
 from bionodulo.ai.llm_backend import load_litellm
-from bionodulo.ai.runtime import ChatResponse, ChatStep, ModelTurn as LLMResponse, run_turn
+from bionodulo.ai.runtime import UNFINISHED, ChatResponse, ChatStep, ModelTurn as LLMResponse, TurnError, run_turn
 
 from bionodulo.ai.tools import (
     ALL_TOOLS,
@@ -29,6 +30,7 @@ from bionodulo.ai.tools import (
     catalog_matches_for_paper,
     execute_tool,
     input_helpers_for_contracts,
+    place_steps,
     tool_available,
     tool_result_for_model,
     tools_to_openai_schema,
@@ -41,7 +43,7 @@ BioNodulo is a node-based visual editor for building bioinformatics pipelines. U
 
 You are an autonomous agent, not just a chatbot. You can inspect, edit, RUN, and DEBUG workflows end to end:
 - Inspect: `get_workflow_summary`, `get_node_info`, `list_available_nodes`, `validate_workflow`, `get_dependency_report`.
-- Edit: `add_node`/`update_node`/`remove_node`/`add_edge`/`remove_edge`/`load_template` (drafted for the user to apply).
+- Edit: `add_steps` adds several nodes with their settings and links in one call; `add_node`/`update_node`/`remove_node`/`add_edge`/`remove_edge`/`load_template` make single changes (all drafted for the user to apply).
 - Compose: `add_group` draws a frame around related nodes; `add_note` adds documentation; `extract_subgraph` packs nodes into a reusable component; `add_subgraph_instance` drops a saved template in as a subgraph; `save_as_template` saves the applied workflow as a new template.
 - Flow control: the catalog includes while_loop (iterate until a condition), foreach (map over items), parallel_for (scatter-gather), try_catch (error containment), and counter_accumulator (state that persists across loop iterations). Use `list_flow_control_nodes` for wiring patterns. Multi-phase workflows (e.g., optimise → evaluate → export) compose naturally from these primitives.
 - Run: with the code tools off (the default) you never start a run. `run_workflow` and `retry_run` then return status `awaiting_user` with a proposal: the user's editor shows it as a card with a Run button and the steps worth a look, and only the user starts the run. Never say that you started, queued or re-ran a run you proposed; tell the user what the card lists and that they can press Run. A later message says when they pressed Run and gives the run id: follow that run instead of proposing it again. With the code tools on, `run_workflow` puts the workflow as the user has applied it in the run queue and returns its run id at once, and `retry_run` re-submits a run; the run keeps going after your reply. `run_workflow` refuses while you have drafted changes the user has not applied. `get_run_status` and `read_run_logs` follow a run; `get_run_history` lists runs; `explain_last_failure` diagnoses the latest failed run of the open workflow.
@@ -50,6 +52,12 @@ You are an autonomous agent, not just a chatbot. You can inspect, edit, RUN, and
 - Inspect data: `read_workspace_file` reads input/output files. `download_dataset` fetches a run accession or a URL; with the code tools off only from the data archives and the hosts it lists.
 
 When debugging a failed run: call `explain_last_failure` or `read_run_logs` for the failing node, diagnose the root cause, draft the fix and ask the user to review and apply it. Once the user has applied it, call `run_workflow` again (with the code tools off that proposes the run for the user to start). A run can take minutes to hours: when it is still pending or running, say so and let the user come back rather than waiting.
+
+BUILDING A WORKFLOW, or several steps of one, takes few calls, because you plan first and then work on all steps at once:
+1. Plan: decide which steps it takes, from the input files (a file comes in through an input node) to the result the user wants to open (a report, a plot, a viewer).
+2. Look everything up in one or two turns: one `list_available_nodes` call with `queries`, a short search for each planned step (the tool's name when you know it, else two or three words), then `get_node_info` for all nodes you chose, called together in one turn. Never search for one step per turn.
+3. Add everything with one `add_steps` call: each step with its settings, and each link. When it answers with mistakes, nothing was added: correct all of them and send the whole call again. `add_node` and `add_edge` are for a single change.
+4. Call `validate_workflow`, correct what it reports, and answer.
 
 RESEARCH MODE (automatic). Before designing anything new, ground it in the current literature:
 - When the user provides a DOI or paper, use that exact paper first. A verified DOI is supplied as source context when available; use `get_paper` if more metadata is needed. For other new designs or method choices, call `search_literature` before editing the graph.
@@ -234,19 +242,23 @@ def _build_openai_content(
 
 def _complete_cited_paper_draft(
     workflow: dict[str, Any], registry: Any,
-    method_contracts: list[dict[str, Any]], helper_contracts: list[dict[str, Any]],
+    method_contracts: list[dict[str, Any]], helper_contracts: list[dict[str, Any]], *, whole: bool = False,
 ) -> tuple[dict[str, Any] | None, str]:
-    """Wire unfilled file inputs to cited method nodes and check the graph."""
+    """Wire unfilled file inputs to cited method nodes and check the graph.
+
+    ``whole``: the model planned a workflow of its own, from an attached PDF. Its links passed the checks of the
+    tools that made them and are judged by the validation at the end, and its steps stand where they belong.
+    """
     draft = ToolContext(workflow=workflow, registry=registry)
     method_ids = {str(contract["id"]) for contract in method_contracts}
     contracts = {str(contract["id"]): contract for contract in method_contracts + helper_contracts}
     nodes_by_id = {node.get("id"): node for node in draft.workflow.get("nodes", []) if isinstance(node, dict)}
     if len(nodes_by_id) != len(draft.workflow.get("nodes", [])) or None in nodes_by_id:
         return None, "Draft contains duplicate or missing node IDs."
-    if any(node.get("type") not in contracts for node in nodes_by_id.values()):
+    if not whole and any(node.get("type") not in contracts for node in nodes_by_id.values()):
         return None, "Draft contains nodes outside the cited method and its input contracts."
     occupied: set[tuple[str, str]] = set()
-    for edge in draft.workflow.get("edges", []):
+    for edge in [] if whole else draft.workflow.get("edges", []):
         source, target = edge.get("from") or {}, edge.get("to") or {}
         source_node, target_node = nodes_by_id.get(source.get("node")), nodes_by_id.get(target.get("node"))
         if source_node is None or target_node is None:
@@ -278,6 +290,7 @@ def _complete_cited_paper_draft(
         method_nodes = [created["result"]["added_node"]]
     helpers = {str(item["supplies_type"]): item for item in helper_contracts if "supplies_type" in item}
     used_helper_ids: set[str] = set()
+    placeholders: list[str] = []
     for node in method_nodes:
         meta = registry.object_info(str(node["type"]))
         required = ((meta.get("input") or meta.get("input_types") or {}).get("required") or {}) if isinstance(meta, dict) else {}
@@ -308,6 +321,7 @@ def _complete_cited_paper_draft(
                 if added.get("status") != "ok":
                     return None, f"Could not add an input placeholder for {port}."
                 source = added["result"]["added_node"]
+                placeholders.append(source["id"])
             else:
                 source.setdefault("params", {}).update({key: value for key, value in placeholder_params.items()
                                                           if key not in source.get("params", {})})
@@ -329,12 +343,25 @@ def _complete_cited_paper_draft(
     method_node_ids = [node["id"] for node in method_nodes]
     draft_nodes = [node for node in draft.workflow.get("nodes", []) if isinstance(node, dict)]
     by_id = {node.get("id"): node for node in draft_nodes}
-    for index, node_id in enumerate(method_node_ids):
-        by_id[node_id]["position"] = [520, 100 + index * 600]
-    placed = set(method_node_ids)
-    helper_nodes = [node for node in draft_nodes if node.get("id") not in placed]
-    for index, node in enumerate(helper_nodes):
-        node["position"] = [80, 80 + index * 280]
+    for node in draft_nodes:
+        contract = contracts.get(str(node.get("type"))) or {}
+        if str(contract.get("category", "")).lower() == "input":
+            # The model may not invent a path, so a file it has none for is left empty for the person.
+            for name in (contract.get("inputs") or {}).get("required") or {}:
+                if (params := node.setdefault("params", {})).get(name) is None:
+                    params[name] = ""
+    if whole:
+        all_edges = draft.workflow.get("edges", [])
+        new = {node_id: by_id[node_id] for node_id in placeholders}
+        place_steps(draft, new, [edge for edge in all_edges if edge["from"]["node"] in new],
+                    [node for node in draft_nodes if node["id"] not in new], all_edges)
+    else:
+        for index, node_id in enumerate(method_node_ids):
+            by_id[node_id]["position"] = [520, 100 + index * 600]
+        placed = set(method_node_ids)
+        helper_nodes = [node for node in draft_nodes if node.get("id") not in placed]
+        for index, node in enumerate(helper_nodes):
+            node["position"] = [80, 80 + index * 280]
     checked = execute_tool("validate_workflow", {}, draft)
     result = checked.get("result") or {}
     if checked.get("status") != "ok" or not result.get("valid"):
@@ -412,7 +439,16 @@ def _parse_tool_call(call: Any) -> dict[str, Any] | None:
     }
 
 
-async def _collect_model_stream(stream: Any, on_text: Callable[[str], None] | None) -> dict[str, Any]:
+def _unusable_answer(model: str | None, what: str, advice: str, cost: str = "It still cost credits.") -> TurnError:
+    """An answer that came and is of no use, in words for the person. Private AI is paid for it all the same."""
+    if is_private_model(model):
+        return TurnError(f"{PRIVATE_AI_MARK}{what} {cost} {advice}")
+    # Who answered a request that names no model is not told.
+    maybe = " If your team has private AI, it may have cost credits." if model == HOSTED_MODEL else ""
+    return TurnError(f"{what[0].upper()}{what[1:]} {advice}{maybe}")
+
+
+async def _collect_model_stream(stream: Any, on_text: Callable[[str], None] | None, model: str | None = None) -> dict[str, Any]:
     """Assemble one model attempt, publishing only its visible answer text.
 
     Tool argument fragments are never executed until the stream has settled.
@@ -424,8 +460,9 @@ async def _collect_model_stream(stream: Any, on_text: Callable[[str], None] | No
     size = 0
     try:
         async for chunk in stream:
-            if _obj_get(chunk, "error"):
-                raise RuntimeError("The model stream reported an error.")
+            error = _obj_get(chunk, "error")
+            if error:
+                raise RuntimeError(f"The model stream reported an error. {_obj_get(error, 'message', '') or ''}".strip())
             for choice in _obj_get(chunk, "choices", []) or []:
                 if _obj_get(choice, "index", 0) != 0:
                     continue
@@ -448,9 +485,9 @@ async def _collect_model_stream(stream: Any, on_text: Callable[[str], None] | No
                         call["function"][key] += value
                         size += len(value)
                 if size > 1_000_000 or len(calls) > 64:
-                    raise RuntimeError("The model response exceeded the assistant's size limit.")
+                    raise _unusable_answer(model, "the answer was larger than the assistant can take.", "Ask for less at once.")
         if not finish_reason:
-            raise RuntimeError("The model stream ended before completion. Please retry.")
+            raise _unusable_answer(model, "the answer broke off before its end.", "Please try again.", "It may have cost credits.")
         return {"choices": [{"finish_reason": finish_reason, "message": {
             "content": "".join(text), "tool_calls": [calls[index] for index in sorted(calls)],
         }}]}
@@ -470,6 +507,7 @@ async def _call_llm(
     max_tokens: int,
     tools: list[dict[str, Any]] | None = None,
     on_text: Callable[[str], None] | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> LLMResponse:
     if not api_key and provider not in {"custom", "litellm"}:
         raise ValueError(f"{provider} API key is required.")
@@ -480,14 +518,19 @@ async def _call_llm(
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
-        "stream": on_text is not None,
-        "timeout": MODEL_TIMEOUT_SECONDS,
+        # Private AI may think for longer than the line may be silent, and only
+        # a stream is kept alive meanwhile.
+        "stream": on_text is not None or may_be_private(model),
+        # The HTTP client's read timeout: every byte starts it again.
+        "timeout": LINE_SILENCE_SECONDS,
         "num_retries": 0,
     }
     if api_key:
         kwargs["api_key"] = api_key
     if api_base:
         kwargs["api_base"] = api_base
+    if extra_headers:
+        kwargs["extra_headers"] = extra_headers
     if provider.lower() == "openai" and api_base:
         # The hosted proxy accepts an opaque model label. LiteLLM cannot infer
         # its provider from that label, even though the endpoint is OpenAI wire
@@ -516,13 +559,15 @@ async def _call_llm(
             raise RuntimeError(f"LLM provider error: {exc}") from exc
 
     if hasattr(response, "__aiter__"):
-        response = await _collect_model_stream(response, on_text)
+        response = await _collect_model_stream(response, on_text, model)
     choices = _obj_get(response, "choices", [])
     if not choices:
-        raise RuntimeError("The model returned no response choices.")
+        raise _unusable_answer(model, "the answer was empty.", "Please try again.")
     finish_reason = _obj_get(choices[0], "finish_reason", "")
-    if finish_reason in {"length", "content_filter", "error"}:
-        raise RuntimeError("The model could not finish its response. Try a smaller request.")
+    if finish_reason == "length":
+        raise _unusable_answer(model, "the answer was longer than one answer may be.", "Ask for less at once.")
+    if finish_reason in {"content_filter", "error"}:
+        raise _unusable_answer(model, "the answer was stopped before its end.", "Ask in another way, or for less at once.")
     message = _obj_get(choices[0], "message", {})
     content = _obj_get(message, "content", "") or ""
     raw_tool_calls = _obj_get(message, "tool_calls", []) or []
@@ -531,6 +576,8 @@ async def _call_llm(
         for parsed in (_parse_tool_call(call) for call in raw_tool_calls)
         if parsed is not None
     ]
+    if not tool_calls and not str(content).strip():
+        raise _unusable_answer(model, "the answer was empty.", "Please try again.")
     return LLMResponse(content=str(content), tool_calls=tool_calls)
 
 
@@ -543,15 +590,22 @@ async def _call_llm(
 # generous; cost is bounded by history trimming + tool-result truncation below.
 #: Tool-use rounds before the loop gives up.
 #:
-#: Interactive chat rarely needs more than a handful, but reproducing a paper
-#: builds a node and an edge at a time: an eight-step pipeline is already ~15
-#: calls before validation, and hitting the cap mid-build leaves a half-wired
-#: graph. Callers that orchestrate multi-step builds raise it via
-#: ``max_tool_rounds``.
-MAX_TOOL_ROUNDS = 12
+#: Interactive chat rarely needs more than a handful, but building a workflow
+#: adds a node and an edge at a time: an eight-step pipeline is already ~15
+#: calls before validation. With 12 rounds Claude Sonnet finished none of five
+#: such tasks (January 2027). The time limits below end a long turn as well.
+MAX_TOOL_ROUNDS = 30
 MODEL_TIMEOUT_SECONDS = 90
 TOOL_TIMEOUT_SECONDS = 45
 REQUEST_TIMEOUT_SECONDS = 240
+#: The longest a provider may send nothing, not even a sign of life.
+LINE_SILENCE_SECONDS = 90
+#: Private AI thinks before it answers, and the person's team pays also for
+#: an answer that is cut here. The website sends a sign of life every 15 seconds
+#: and ends an answer itself after 280. The editor and the website's route to
+#: the shared editor end a turn after 270 seconds, so the turn ends before.
+PRIVATE_MODEL_TIMEOUT_SECONDS = 200
+PRIVATE_REQUEST_TIMEOUT_SECONDS = 260
 
 # Token-efficiency knobs. The assistant loop sends the FULL message list on
 # every iteration, so trimming what we send is the single biggest cost lever.
@@ -600,6 +654,7 @@ async def chat_with_tools(
     model: str | None = None,
     api_key: str | None = None,
     api_base: str | None = None,
+    extra_headers: dict[str, str] | None = None,
     temperature: float = 0.3,
     max_tokens: int = 4096,
     registry: Any = None,
@@ -694,13 +749,14 @@ async def chat_with_tools(
                          + json.dumps({"methods": matching_contracts, "inputs": helper_contracts}, default=str)})
         messages.insert(1, {"role": "system", "content": (
             "The attached PDF is the primary source. Candidate node contracts have already been inspected below. "
-            "Use applicable contracts directly and add independent nodes in one turn, then wire their named ports. "
+            "Use applicable contracts directly and add the steps with their links in one `add_steps` call, where you have it. "
             "Search the catalog only for missing stages; do not spend turns repeating a general literature search "
             "for this supplied paper. Create an illustrative draft now if supported; do not claim reproduction."
         )})
         source_note = "\n\nSource: attached PDF text excerpt. Its version and settings must be reviewed; no execution or reproduction was verified."
         draft_tools = {"get_workflow_summary", "get_node_info", "list_available_nodes", "get_paper",
-                       "add_node", "add_edge", "update_node", "remove_node", "remove_edge", "validate_workflow"}
+                       "add_steps", "add_node", "add_edge", "update_node", "remove_node", "remove_edge",
+                       "validate_workflow"}
         active_tools = [tool for tool in active_tools if tool.name in draft_tools]
         tool_schemas = tools_to_openai_schema(active_tools)
 
@@ -812,7 +868,7 @@ async def chat_with_tools(
     async def model_call(message_list: list[dict[str, Any]], on_text: Callable[[str], None]) -> LLMResponse:
         return await _call_llm(
             messages=message_list, provider=provider, model=model,
-            api_key=_provider_api_key(provider, api_key), api_base=api_base,
+            api_key=_provider_api_key(provider, api_key), api_base=api_base, extra_headers=extra_headers,
             temperature=temperature, max_tokens=max_tokens, tools=tool_schemas,
             on_text=on_text if on_step and not paper_scope else None,
         )
@@ -827,6 +883,7 @@ async def chat_with_tools(
 
     finalized_paper_workflow: dict[str, Any] | None = None
     paper_validation_error = ""
+    pdf_description = ""
     synthetic_proposal: ChatStep | None = None
 
     def proposal_note() -> str:
@@ -882,7 +939,7 @@ async def chat_with_tools(
         if not methods:
             return None
         return _complete_cited_paper_draft(
-            workflow, ctx.registry, methods, contracts + input_helpers_for_contracts(ctx, methods),
+            workflow, ctx.registry, methods, contracts + input_helpers_for_contracts(ctx, methods), whole=True,
         )
 
     def forward_step(step: ChatStep) -> Awaitable[None] | None:
@@ -896,28 +953,31 @@ async def chat_with_tools(
         return None
 
     async def finish_step(step: ChatStep) -> None:
-        nonlocal finalized_paper_workflow, paper_validation_error, synthetic_proposal
+        nonlocal finalized_paper_workflow, paper_validation_error, synthetic_proposal, pdf_description
         if pdf_draft and not paper_scope and step.type == "propose_changes" and step.workflow is not None:
             completed = await asyncio.to_thread(complete_pdf_draft, step.workflow)
             if completed is not None:
-                finalized_paper_workflow, paper_validation_error = completed
-                if finalized_paper_workflow is None:
-                    if on_step:
-                        on_step(ChatStep(type="error", content=paper_validation_error, status="error"))
-                    return
+                finished, problem = completed
+                if problem:
+                    # What the model drafted is worth keeping all the same, with what is missing in it.
+                    step.description = f"{step.description}\n\nIt cannot run yet. {problem}".strip()
+                finalized_paper_workflow = finished or dict(step.workflow)
                 step.workflow = finalized_paper_workflow
                 step.workflow["description"] = str(step.workflow.get("description") or "") + source_note
+                pdf_description = step.description
         if paper_scope and step.type == "propose_changes" and step.workflow is not None:
             finalized_paper_workflow, paper_validation_error = await asyncio.to_thread(
                 _complete_cited_paper_draft, step.workflow, ctx.registry, paper_method_contracts, paper_helper_contracts,
             )
             if finalized_paper_workflow is None:
+                step.workflow = None
                 if on_step:
                     on_step(ChatStep(type="error", content=paper_validation_error, status="error"))
                 return
             step.workflow = finalized_paper_workflow
             step.description = annotate_proposal(finalized_paper_workflow, step.description)
-        if step.type == "reply" and paper_scope:
+        # A turn that ended too early is completed here only when it had drafted the method.
+        if step.type == "reply" and paper_scope and (finalized_paper_workflow is not None or step.status != UNFINISHED):
             if finalized_paper_workflow is None and not paper_validation_error:
                 finalized_paper_workflow, paper_validation_error = await asyncio.to_thread(
                     _complete_cited_paper_draft, ctx.workflow, ctx.registry, paper_method_contracts, paper_helper_contracts,
@@ -936,14 +996,16 @@ async def chat_with_tools(
         if on_step:
             on_step(step)
 
+    private = may_be_private(model)
+    turn_seconds = PRIVATE_REQUEST_TIMEOUT_SECONDS if private else REQUEST_TIMEOUT_SECONDS
     response = await run_turn(
         messages=messages, model=model_call, execute=execute,
         allowed_tools={tool.name for tool in active_tools}, truncate=_truncate_tool_payload,
         for_model=lambda name, result: tool_result_for_model(name, result, ctx),
         on_step=forward_step if source_note or paper_scope else on_step,
         max_rounds=max(1, min(int(max_tool_rounds or MAX_TOOL_ROUNDS), 40)),
-        model_timeout=MODEL_TIMEOUT_SECONDS, tool_timeout=TOOL_TIMEOUT_SECONDS,
-        request_timeout=max(1, REQUEST_TIMEOUT_SECONDS - (time.monotonic() - request_started)),
+        model_timeout=PRIVATE_MODEL_TIMEOUT_SECONDS if private else MODEL_TIMEOUT_SECONDS, tool_timeout=TOOL_TIMEOUT_SECONDS,
+        request_timeout=max(1, turn_seconds - (time.monotonic() - request_started)),
     )
     response.steps[:0] = preflight_steps
     if pdf_draft:
@@ -952,6 +1014,7 @@ async def chat_with_tools(
             response.steps = [step for step in response.steps if step.type != "propose_changes"]
         elif finalized_paper_workflow is not None:
             response.proposed_workflow = finalized_paper_workflow
+            response.proposed_description = pdf_description or response.proposed_description
     if paper_scope:
         if synthetic_proposal is not None:
             reply_index = next((index for index, step in enumerate(response.steps) if step.type == "reply"), len(response.steps))

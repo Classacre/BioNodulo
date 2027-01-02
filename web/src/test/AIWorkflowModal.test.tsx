@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { apiGet, apiPost, ApiError } from '../api/client';
 import { streamAIChat } from '../api/aiChat';
 import { Provider, createStore, getDefaultStore, useAtomValue } from 'jotai';
-import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
+import type { AssistantService } from '@bionodulo/contract';
+import { setSetting } from '../settings/store';
+import { cloudAccountAtom, cloudAskAgainAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
 import type { Workflow } from '../types';
 // Everything the cases below reach for with `await import`, loaded once, here:
@@ -1327,5 +1329,274 @@ describe('AIWorkflowModal i18n', () => {
 
     expect(await screen.findByText('Listo')).toBeInTheDocument();
     expect(screen.queryByText('Modelo desconocido')).not.toBeInTheDocument();
+  });
+});
+
+describe('the model of private AI', () => {
+  const MODELS = [
+    { id: 'bionodulo-private-swift', name: 'Swift 2', maker: 'Maker', creditsPerAnswer: 20 },
+    { id: 'bionodulo-private-deep', name: 'Deep 3.1', maker: 'Other Maker', creditsPerAnswer: 1 },
+  ];
+  const store = getDefaultStore();
+  const offer = (assistant: AssistantService | null | undefined) =>
+    store.set(cloudAccountAtom, { plan: 'team', credits: { remaining: 1, total: 1 }, assistant });
+  const privately = (models = MODELS) => offer({ private: true, models });
+  const button = () => screen.queryByTitle(/^(Choose the model|Elegir el modelo)$/);
+  const asked = () => vi.mocked(streamAIChat).mock.calls.at(-1)![0] as Record<string, unknown>;
+
+  async function open(config: CloudConfig = cloudConfig('team-a')) {
+    store.set(cloudConfigAtom, config);
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    return render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
+  }
+  async function ask(...steps: Array<{ type: string; content: string }>) {
+    vi.mocked(apiPost).mockResolvedValueOnce({ steps });
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'Help' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); await Promise.resolve(); });
+  }
+
+  beforeEach(async () => {
+    const { setLanguage } = await import('../i18n'); await setLanguage('en');
+    localStorage.clear();
+    setSetting('bionodulo.ai.assistantModel', '');
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.mocked(streamAIChat).mockClear();
+    store.set(cloudInviteSessionAtom, null);
+  });
+  afterEach(() => { store.set(cloudAccountAtom, null); });
+
+  it('is the first of the website\'s list, in a menu with what an answer of each costs', async () => {
+    privately();
+    await open();
+    expect(button()).toHaveTextContent(/^Swift 2$/);
+    fireEvent.click(button()!);
+    const menu = screen.getByRole('menu', { name: 'Choose the model' });
+    expect(within(menu).getAllByRole('menuitemradio').map(row => row.textContent)).toEqual([
+      'Swift 2 Maker about 20 credits an answer', 'Deep 3.1 Other Maker about 1 credit an answer',
+    ]);
+    expect(within(menu).getByRole('menuitemradio', { checked: true })).toHaveTextContent('Swift 2');
+    expect(menu).toHaveTextContent('Private AI. Nothing you send is stored.');
+  });
+
+  it('is asked for once chosen, and remembered', async () => {
+    privately();
+    const first = await open();
+    await ask({ type: 'reply', content: 'Done' });
+    expect(asked()).toMatchObject({ assistant_model: 'bionodulo-private-swift', team_id: 'team-a' });
+
+    fireEvent.click(button()!);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Deep 3\.1/ }));
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(button()).toHaveFocus();
+    expect(button()).toHaveTextContent('Deep 3.1');
+    first.unmount();
+
+    await open();
+    expect(button()).toHaveTextContent('Deep 3.1');
+    await ask({ type: 'reply', content: 'Done' });
+    expect(asked()).toMatchObject({ assistant_model: 'bionodulo-private-deep' });
+  });
+
+  it('falls back to the first when the website no longer lists the remembered one', async () => {
+    setSetting('bionodulo.ai.assistantModel', 'bionodulo-private-deep');
+    privately([MODELS[0]]);
+    await open();
+    expect(button()).toHaveTextContent('Swift 2');
+    await ask({ type: 'reply', content: 'Done' });
+    expect(asked()).toMatchObject({ assistant_model: 'bionodulo-private-swift' });
+  });
+
+  it('keeps the order of the list, and names a maker only where the name does not', async () => {
+    const models = [MODELS[1], { ...MODELS[0], name: 'maker Swift 2' }];
+    privately(models);
+    await open();
+    expect(button()).toHaveTextContent(/^Deep 3\.1$/);
+    fireEvent.click(button()!);
+    expect(screen.getAllByRole('menuitemradio').map(row => row.textContent)).toEqual([
+      'Deep 3.1 Other Maker about 1 credit an answer', 'maker Swift 2 about 20 credits an answer',
+    ]);
+  });
+
+  it('opens at the chosen model, and brings the one the arrow keys reach into view', async () => {
+    const models = Array.from({ length: 8 }, (_, index) => ({ ...MODELS[0], id: `bionodulo-private-m${index}`, name: `Model ${index}` }));
+    setSetting('bionodulo.ai.assistantModel', 'bionodulo-private-m6');
+    privately(models);
+    await open();
+    fireEvent.click(button()!);
+    const row = (index: number) => screen.getByRole('menuitemradio', { name: new RegExp(`^Model ${index} `) });
+    expect(row(6)).toHaveFocus();
+    const seen = vi.mocked(Element.prototype.scrollIntoView);
+    for (const index of [7, 0]) {
+      seen.mockClear();
+      fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+      expect(row(index)).toHaveFocus();
+      expect(seen.mock.contexts).toEqual([row(index)]);
+    }
+  });
+
+  it.each([
+    ['free services answer', { private: false, models: [] }],
+    ['the website does not say who answers', undefined],
+    ['no model is listed', { private: true, models: [] }],
+  ] as Array<[string, AssistantService | undefined]>)('is neither shown nor sent while %s, and the team is', async (_when, assistant) => {
+    setSetting('bionodulo.ai.assistantModel', 'bionodulo-private-deep');
+    offer(assistant);
+    await open();
+    expect(button()).toBeNull();
+    await ask({ type: 'reply', content: 'Done' });
+    expect(asked()).not.toHaveProperty('assistant_model');
+    expect(asked()).toMatchObject({ team_id: 'team-a' });
+  });
+
+  describe('a chat that private AI answered', () => {
+    const ENDED: AssistantService = { private: false, models: [] };
+
+    /** Asks once with the second model, and ends the plan. */
+    async function askThenEndThePlan() {
+      setSetting('bionodulo.ai.assistantModel', 'bionodulo-private-deep');
+      privately();
+      const view = await open();
+      await ask({ type: 'reply', content: 'PRIVATE_ANSWER' });
+      act(() => offer(ENDED));
+      expect(button()).toBeNull();
+      return view;
+    }
+
+    it('still asks for private AI when the team has none any more, also after a reload, so that no free service reads it', async () => {
+      const view = await askThenEndThePlan();
+      await ask({ type: 'error', content: 'Private AI: this team is not on a paid plan.' });
+      expect(JSON.stringify(asked().history)).toContain('PRIVATE_ANSWER');
+      expect(asked()).toMatchObject({ assistant_model: 'bionodulo-private-deep' });
+      view.unmount();
+
+      await open();
+      expect(screen.getByText('PRIVATE_ANSWER')).toBeInTheDocument();
+      await ask({ type: 'error', content: 'Private AI: this team is not on a paid plan.' });
+      expect(asked()).toMatchObject({ assistant_model: 'bionodulo-private-deep' });
+    });
+
+    it('does so too while the page does not know who answers', async () => {
+      await askThenEndThePlan();
+      act(() => store.set(cloudAccountAtom, null));
+      await ask({ type: 'reply', content: 'Done' });
+      expect(asked()).toMatchObject({ assistant_model: 'bionodulo-private-deep' });
+    });
+
+    it('is for private AI only also when its first question went out before the page knew who answers', async () => {
+      store.set(cloudAccountAtom, null);
+      const view = await open();
+      const before = store.get(cloudAskAgainAtom);
+      await ask({ type: 'reply', content: 'PRIVATE_ANSWER' });
+      expect(asked()).not.toHaveProperty('assistant_model');
+      // Who answered is asked of the website: its first model did.
+      expect(store.get(cloudAskAgainAtom)).toBe(before + 1);
+      act(() => privately());
+      act(() => offer(ENDED));
+      view.unmount();
+      await open();
+      await ask({ type: 'error', content: 'Private AI: this team is not on a paid plan.' });
+      expect(asked()).toMatchObject({ assistant_model: 'bionodulo-private-swift' });
+    });
+
+    it('is not when the website says that free services answer, also if the team buys a plan later', async () => {
+      store.set(cloudAccountAtom, null);
+      const view = await open();
+      await ask({ type: 'reply', content: 'FREE_ANSWER' });
+      act(() => offer(ENDED));
+      act(() => privately());
+      act(() => offer(ENDED));
+      view.unmount();
+      await open();
+      await ask({ type: 'reply', content: 'Done' });
+      expect(asked()).not.toHaveProperty('assistant_model');
+    });
+
+    it('leaves a new chat to the free services', async () => {
+      await askThenEndThePlan();
+      fireEvent.click(screen.getByTitle('Sessions'));
+      fireEvent.click(screen.getByRole('button', { name: /^New$/ }));
+      await ask({ type: 'reply', content: 'Done' });
+      expect(asked()).not.toHaveProperty('assistant_model');
+    });
+
+    it('goes on with the first model of the list when its own is gone', async () => {
+      await askThenEndThePlan();
+      act(() => privately([MODELS[0]]));
+      await ask({ type: 'reply', content: 'Done' });
+      expect(asked()).toMatchObject({ assistant_model: 'bionodulo-private-swift' });
+      // And from then on it is that one's.
+      act(() => offer(ENDED));
+      await ask({ type: 'reply', content: 'Done' });
+      expect(asked()).toMatchObject({ assistant_model: 'bionodulo-private-swift' });
+    });
+  });
+
+  it('a draft that an error cut short can be applied beside the error', async () => {
+    privately();
+    store.set(cloudConfigAtom, cloudConfig('team-a'));
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    const onApply = vi.fn();
+    render(<AIWorkflowModal workflow={workflow({ id: 'wf-1' })} onClose={() => undefined} onApplyWorkflow={onApply} />);
+    vi.mocked(apiPost).mockResolvedValueOnce({ steps: [
+      { type: 'propose_changes', content: '', description: 'Trimming added', workflow: workflow({ name: 'Draft' }) },
+      { type: 'error', content: 'Private AI: the credits of your team do not cover this.', status: 'error' },
+    ] });
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'Build it' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); await Promise.resolve(); });
+    expect(screen.getByRole('alert')).toHaveTextContent(/^Private AI: the credits of your team do not cover this\.$/);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Apply Changes' })); });
+    expect(onApply).toHaveBeenCalledOnce();
+  });
+
+  it('is offered and sent on a desktop whose settings could not be read: a provider of one\'s own is not told of it', async () => {
+    setSetting('bionodulo.ai.assistantModel', 'bionodulo-private-deep');
+    privately();
+    await open({ editorMode: false, team: null } as CloudConfig);
+    expect(button()).toHaveTextContent('Deep 3.1');
+    await ask({ type: 'reply', content: 'Done' });
+    expect(asked()).toMatchObject({ assistant_model: 'bionodulo-private-deep' });
+  });
+
+  it('sends no team from a page that knows none', async () => {
+    offer(undefined);
+    await open({ editorMode: false, team: null } as CloudConfig);
+    await ask({ type: 'reply', content: 'Done' });
+    expect(asked()).not.toHaveProperty('team_id');
+  });
+
+  it('shows an error of private AI in the website\'s words alone, and asks for the account again', async () => {
+    privately();
+    await open();
+    const before = store.get(cloudAskAgainAtom);
+    const said = 'Private AI: this team is not on a paid plan, so it has no private AI. Nothing was sent.';
+    await ask({ type: 'error', content: said });
+    expect(screen.getByRole('alert')).toHaveTextContent(new RegExp(`^${said}$`));
+    expect(store.get(cloudAskAgainAtom)).toBe(before + 1);
+
+    await ask({ type: 'error', content: 'The hosted AI assistant is temporarily unavailable.' });
+    expect(screen.getAllByRole('alert').at(-1)).toHaveTextContent('The assistant request failed: The hosted AI assistant is temporarily unavailable.');
+    expect(store.get(cloudAskAgainAtom)).toBe(before + 1);
+  });
+
+  it('asks for the account again also when the request itself was refused', async () => {
+    privately();
+    await open();
+    const before = store.get(cloudAskAgainAtom);
+    vi.mocked(apiPost).mockRejectedValueOnce(new ApiError('refused', 503, '', { error: 'Private AI: it cannot answer at the moment.' }));
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'Help' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); await Promise.resolve(); });
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Private AI: it cannot answer at the moment\.$/);
+    expect(store.get(cloudAskAgainAtom)).toBe(before + 1);
+  });
+
+  it('is offered in Spanish', async () => {
+    const { setLanguage } = await import('../i18n'); await setLanguage('es');
+    privately();
+    await open();
+    fireEvent.click(button()!);
+    const menu = screen.getByRole('menu', { name: 'Elegir el modelo' });
+    expect(menu).toHaveTextContent('unos 20 créditos por respuesta');
+    expect(menu).toHaveTextContent('cerca de 1 crédito por respuesta');
+    expect(menu).toHaveTextContent('IA privada. No se guarda nada de lo que envías.');
   });
 });

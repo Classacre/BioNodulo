@@ -1,27 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { TooltipBubble } from '../ui/Tooltip';
 import { placeTooltip } from '../canvas/CanvasTooltip';
-import { cloudConfigAtom } from '../../state/appAtoms';
-import { useSetting, useSettingsAsBackend, useSettingsEditorMode } from '../../settings/store';
 import { AI_PRIVACY_URL, openExternal } from '../../utils/links';
+import { useHostedAssistant } from './hostedAssistant';
 import '../../i18n/locales/en-surfaces/aiWorkflow';
-
-/**
- * Whether the next message is sure to go to a provider the person chose: a
- * key or an address of their own, or their LiteLLM proxy. This is the rule of
- * `_llm_runtime_settings` in bionodulo/api/ai_routes.py. False also while the
- * page cannot tell.
- */
-function useOwnProvider(): boolean {
-  const known = useSettingsAsBackend();
-  const [provider] = useSetting('bionodulo.llm.provider');
-  const [key] = useSetting('bionodulo.llm.apiKey');
-  const [address] = useSetting('bionodulo.llm.baseUrl');
-  return known && (key !== '' || address.trim() !== '' || provider === 'litellm');
-}
 
 /**
  * The "i" at the end of the message field: under the pointer or the keyboard's
@@ -109,17 +93,15 @@ function DataNoteMark({ sentence }: { sentence: string }) {
  */
 export function AssistantDataNote({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const config = useAtomValue(cloudConfigAtom);
-  const hostedSettings = useSettingsEditorMode();
-  const ownProvider = useOwnProvider();
-  const cloudEditor = hostedSettings || Boolean(config?.editorMode);
-  const shown = cloudEditor || !ownProvider;
+  const { cloudEditor, mayAnswer, service } = useHostedAssistant();
+  const sentence = `${service
+    ? `${t('aiWorkflow.privacy.private')} ${t('aiWorkflow.privacy.privateTerms')}`
+    : `${t(cloudEditor ? 'aiWorkflow.privacy.hosted' : 'aiWorkflow.privacy.withoutKey')} ${t('aiWorkflow.privacy.terms')}`
+  } ${t('aiWorkflow.privacy.literature')}`;
   return (
-    <div className={`ai-input-box${shown ? ' has-note' : ''}`}>
+    <div className={`ai-input-box${mayAnswer ? ' has-note' : ''}`}>
       {children}
-      {shown && (
-        <DataNoteMark sentence={`${t(cloudEditor ? 'aiWorkflow.privacy.hosted' : 'aiWorkflow.privacy.withoutKey')} ${t('aiWorkflow.privacy.terms')}`} />
-      )}
+      {mayAnswer && <DataNoteMark sentence={sentence} />}
     </div>
   );
 }

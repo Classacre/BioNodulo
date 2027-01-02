@@ -1,5 +1,5 @@
 import { atom } from 'jotai';
-import type { ComputeRates, MeTeam } from '@bionodulo/contract';
+import type { AssistantService, ComputeRates, MeTeam } from '@bionodulo/contract';
 import type { AuthUser } from '../auth/authStorage';
 import { OFFLINE_RATES, storedComputeSpec, type ComputeSpec } from '../utils/computeSpec';
 
@@ -54,6 +54,8 @@ export const cloudAccountReadyAtom = atom(get => {
 export interface CloudAccount {
   plan: string | null;
   credits: { remaining: number; total: number };
+  /** Who answers the hosted assistant for this team; absent from a website too old to say. */
+  assistant?: AssistantService | null;
 }
 
 /**
@@ -66,7 +68,7 @@ export const cloudAccountAtom = atom<CloudAccount | null>(null);
 /** Whether the poller's last request for the credits failed. */
 export const cloudCreditsFailedAtom = atom(false);
 
-/** Counts the presses of Try again: each asks the website for the account and its credits at once. */
+/** Raised to ask the website for the account and its credits at once: by Try again, and by the assistant when private AI refused. */
 export const cloudAskAgainAtom = atom(0);
 
 // Selected cloud compute spec for the next run (set in the Compute panel).

@@ -6,7 +6,7 @@ import AIWorkflowModal from '../components/modals/AIWorkflowModal';
 import { streamAIChat } from '../api/aiChat';
 import { cloudInviteSessionAtom } from '../auth/inviteSession';
 import { setLanguage } from '../i18n';
-import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
+import { cloudAccountAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import type { Workflow } from '../types';
 import { browserStorageKey, resolveBrowserStorageScope } from '../utils/browserStorageScope';
 
@@ -44,7 +44,7 @@ const WORKFLOW = { id: 'wf-1', version: '2.0', app: 'bionodulo', name: 'Counts',
 const ADDRESS = 'https://bionodulo.com/legal/privacy#ai-services';
 const FIRMS = /nvidia|openrouter|groq|9router/i;
 /** The owner's sentence. */
-const SENTENCE = 'This assistant sends your messages, your workflow, attached files and the files and logs it reads to third-party AI providers on free tiers. Their terms may allow them to use this to improve their models. Do not send personal or confidential data.';
+const SENTENCE = 'This assistant sends your messages, your workflow, attached files and the files and logs it reads to third-party AI providers on free tiers. Their terms may allow them to use this to improve their models. Do not send personal or confidential data. When it searches the literature, it sends search words to public databases such as PubMed.';
 
 function setConfig(config: CloudConfig | null) {
   getDefaultStore().set(cloudConfigAtom, config);
@@ -52,6 +52,16 @@ function setConfig(config: CloudConfig | null) {
 
 const cloudEditor = () => setConfig({ editorMode: true, user: { id: 'user-a' }, team: { id: 'team-a' } } as CloudConfig);
 const desktop = () => setConfig({ editorMode: false } as CloudConfig);
+
+/** What the website says of the team's assistant. */
+function setAssistant(isPrivate: boolean) {
+  getDefaultStore().set(cloudAccountAtom, {
+    plan: 'team', credits: { remaining: 1, total: 1 }, assistant: {
+      private: isPrivate,
+      models: isPrivate ? [{ id: 'bionodulo-private-a', name: 'Model A 1', maker: 'Maker', creditsPerAnswer: 20 }] : [],
+    },
+  });
+}
 
 const open = () => render(<AIWorkflowModal workflow={WORKFLOW} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
 const noteIn = (root: HTMLElement) => root.querySelector<HTMLAnchorElement>(`a[href='${ADDRESS}']`);
@@ -68,6 +78,7 @@ beforeEach(async () => {
   vi.mocked(streamAIChat).mockReset();
   Element.prototype.scrollIntoView = vi.fn();
   getDefaultStore().set(cloudInviteSessionAtom, null);
+  getDefaultStore().set(cloudAccountAtom, null);
   desktop();
   await setLanguage('en');
 });
@@ -209,6 +220,7 @@ describe('the "i" in the message field', () => {
     expect(described()).toMatch(/planes gratuitos/);
     expect(described()).toMatch(/mejorar sus modelos/);
     expect(described()).toMatch(/No envíes datos personales ni confidenciales/);
+    expect(described()).toMatch(/envía palabras de búsqueda a bases de datos públicas como PubMed\.$/);
     expect(described()).not.toMatch(FIRMS);
     fireEvent.mouseEnter(note()!);
     expect(tooltip()!.textContent).toBe(described());
@@ -260,5 +272,80 @@ describe('when the "i" may be left out', () => {
     page.editorMode = true;
     open();
     expect(described()).toMatch(/^This assistant sends/);
+  });
+});
+
+describe('for a team with private AI', () => {
+  const PRIVATE = 'This assistant sends your messages, your workflow, attached files and the files and logs it reads to private AI. Nothing is stored there, and nobody trains on it. Do not send data about identifiable patients. When it searches the literature, it sends search words to public databases such as PubMed.';
+
+  it.each([['the cloud editor', cloudEditor], ['the desktop app without a key', desktop]])('the "i" in %s says where it goes and no word about free tiers', (_where, app) => {
+    setAssistant(true);
+    app();
+    open();
+    expect(note()).toHaveAccessibleDescription(PRIVATE);
+    expect(described()).not.toMatch(/free|improve/i);
+  });
+
+  it('promises no place', () => {
+    setAssistant(true);
+    cloudEditor();
+    open();
+    expect(described()).not.toMatch(/\bruns\b|\bEU\b|\bUS\b|Europe|United States/);
+  });
+
+  it('follows the plan while the chat is open', () => {
+    setAssistant(true);
+    cloudEditor();
+    open();
+    act(() => setAssistant(false));
+    expect(described()).toBe(SENTENCE);
+    act(() => setAssistant(true));
+    expect(described()).toBe(PRIVATE);
+  });
+
+  it('warns as for the free services while the page cannot tell which provider the desktop app asks', () => {
+    setAssistant(true);
+    page.known = false;
+    open();
+    expect(described()).toMatch(/free tiers/);
+    // The choice stays: a failed write of a setting must not change the model, and the price with it.
+    expect(screen.getByTitle('Choose the model')).toBeVisible();
+  });
+
+  it('says nothing in the desktop app with a key of one\'s own, which still wins', () => {
+    setAssistant(true);
+    page.settings = { 'bionodulo.llm.apiKey': '***' };
+    open();
+    expect(note()).toBeNull();
+    expect(screen.queryByTitle('Choose the model')).toBeNull();
+  });
+
+  it('a key of one\'s own is asked without the private model, also in a chat that private AI answered', async () => {
+    const key = browserStorageKey('bionodulo-ai-sessions', resolveBrowserStorageScope({ editorMode: false } as CloudConfig, false));
+    localStorage.setItem(key!, JSON.stringify([{ id: 'old', name: 'Old chat', createdAt: 1, privateModel: 'bionodulo-private-a', turns: [
+      { id: 'a', role: 'user', content: 'An old question' }, { id: 'b', role: 'assistant', content: 'An old answer' },
+    ] }]));
+    const send = async () => {
+      fireEvent.change(field(), { target: { value: 'Go on' } });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+      return vi.mocked(streamAIChat).mock.calls.at(-1)![0];
+    };
+    page.settings = { 'bionodulo.llm.apiKey': '***' };
+    const view = open();
+    expect(await send()).not.toHaveProperty('assistant_model');
+    view.unmount();
+    // The key is gone: the chat is for private AI only, as before.
+    page.settings = {};
+    open();
+    expect(await send()).toMatchObject({ assistant_model: 'bionodulo-private-a' });
+  });
+
+  it('says it in Spanish', async () => {
+    await setLanguage('es');
+    setAssistant(true);
+    cloudEditor();
+    open();
+    expect(described()).toMatch(/a una IA privada\. Allí no se guarda nada y nadie entrena con ello\. No envíes datos de pacientes identificables\./);
+    expect(described()).not.toMatch(/gratuitos/);
   });
 });

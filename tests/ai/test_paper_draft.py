@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from bionodulo.ai import assistant, research_tools
-from bionodulo.ai.runtime import ModelTurn
+from bionodulo.ai.runtime import APPLY_AND_GO_ON, GO_ON, OUT_OF_ROUNDS, ModelTurn
 from bionodulo.ai.tools import execute_tool
 from bionodulo.nodes.registry import NodeRegistry
 
@@ -225,7 +225,8 @@ async def test_exhausted_model_does_not_claim_a_completed_paper_draft(monkeypatc
                                                registry=NodeRegistry.create_isolated(), max_tool_rounds=1)
     assert response.proposed_workflow is None
     assert "I drafted" not in response.reply
-    assert any(step.type == "error" for step in response.steps)
+    assert not any(step.type == "propose_changes" for step in response.steps)
+    assert response.reply == f"{OUT_OF_ROUNDS} {GO_ON}"
 
 
 @pytest.mark.asyncio
@@ -253,3 +254,141 @@ async def test_pdf_draft_receives_catalog_contracts_and_connected_inputs(monkeyp
     assert "attached PDF" in response.proposed_workflow["description"]
     assert "doi.org" not in response.reply
     assert [event.workflow for event in events if event.type == "propose_changes"][-1] == response.proposed_workflow
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("valid", [True, False])
+async def test_a_pdf_draft_out_of_rounds_is_proposed_also_when_it_cannot_run_yet(
+    monkeypatch: pytest.MonkeyPatch, valid: bool,
+) -> None:
+    monkeypatch.setattr(assistant, "_extract_pdf_text", lambda _data: "A study of many things\nAbstract: Count analysis.")
+    if not valid:
+        monkeypatch.setattr(assistant, "_complete_cited_paper_draft", lambda *_args, **_options: (None, "Draft validation failed: no input"))
+
+    async def model(**_kwargs):
+        return ModelTurn("", [{"id": "method", "name": "add_node", "arguments": {"node_type": "deseq2"}}])
+
+    monkeypatch.setattr(assistant, "_call_llm", model)
+    events = []
+    response = await assistant.chat_with_tools("Build a workflow from this paper.", workflow=None, history=[],
+        api_key="test", registry=NodeRegistry.create_isolated(), on_step=events.append, max_tool_rounds=1,
+        files=[{"name": "author-preprint.pdf", "mime_type": "application/pdf", "data_url": "data:application/pdf;base64,dGVzdA=="}])
+    assert not [step for step in events if step.type == "error"]
+    [proposal] = [step for step in events if step.type == "propose_changes"]
+    assert proposal.workflow == response.proposed_workflow
+    assert proposal.description == response.proposed_description
+    # As the model drafted it, with the inputs the completion gives a method only where that worked out.
+    assert "deseq2" in {node["type"] for node in response.proposed_workflow["nodes"]}
+    assert (len(response.proposed_workflow["nodes"]) > 1) is valid
+    assert ("It cannot run yet. Draft validation failed: no input" in proposal.description) is not valid
+    # The note on the source comes after it.
+    assert response.reply.startswith(f"{OUT_OF_ROUNDS} {APPLY_AND_GO_ON}\n\n")
+
+
+@pytest.mark.asyncio
+async def test_a_cited_method_that_was_drafted_is_completed_also_when_the_rounds_run_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(assistant, "_extract_pdf_text", lambda _data: "Moderated estimation of fold change with DESeq2\nAbstract: Count analysis.")
+
+    async def model(**_kwargs):
+        return ModelTurn("", [{"id": "method", "name": "add_node", "arguments": {"node_type": "deseq2"}}])
+
+    monkeypatch.setattr(assistant, "_call_llm", model)
+    response = await assistant.chat_with_tools("Build a workflow from this paper.", workflow=None, history=[],
+        api_key="test", registry=NodeRegistry.create_isolated(), max_tool_rounds=1,
+        files=[{"name": "author-preprint.pdf", "mime_type": "application/pdf", "data_url": "data:application/pdf;base64,dGVzdA=="}])
+    assert response.proposed_workflow is not None
+    assert response.reply.startswith("I drafted a ")
+    assert OUT_OF_ROUNDS not in response.reply
+
+
+#: The quality control workflow of test_add_steps.py, with an input whose file the person has to give.
+QC_STEPS = [
+    {"name": "reads", "type": "input_fastq", "params": {"reads": ["sample_R1.fastq.gz"]}},
+    {"name": "trim", "type": "fastp"}, {"name": "check", "type": "fastqc"}, {"name": "report", "type": "multiqc"},
+    {"name": "view", "type": "html_preview"},
+]
+
+
+def _qc_links() -> list[dict[str, str]]:
+    from tests.ai.test_add_steps import LINKS
+
+    return [dict(link) for link in LINKS]
+
+
+async def _pdf_turn(monkeypatch: pytest.MonkeyPatch, *rounds) -> tuple:
+    """One message with a PDF that names no single method; the model answers as ``rounds`` say, an exception is raised."""
+    monkeypatch.setattr(assistant, "_extract_pdf_text", lambda _data: "A study of many things\nAbstract: Quality control of reads.")
+    answers = iter(rounds)
+
+    async def model(**_kwargs):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(assistant, "_call_llm", model)
+    events = []
+    failed = None
+    try:
+        await assistant.chat_with_tools("Build a workflow from this paper.", workflow=None, history=[],
+            api_key="test", registry=NodeRegistry.create_isolated(), on_step=events.append,
+            files=[{"name": "p.pdf", "mime_type": "application/pdf", "data_url": "data:application/pdf;base64,dGVzdA=="}])
+    except RuntimeError as exc:
+        failed = exc
+    return events, failed
+
+
+def _add_steps(steps: list[dict], links: list[dict]) -> ModelTurn:
+    return ModelTurn("", [{"id": "build", "name": "add_steps", "arguments": {"steps": steps, "links": links}}])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("named_file", [True, False])
+async def test_a_whole_workflow_from_a_pdf_is_proposed_where_its_steps_were_put(
+    monkeypatch: pytest.MonkeyPatch, named_file: bool,
+) -> None:
+    """Union types (MultiQC), FILE inputs (previews) and several links into one input are right, as in any chat."""
+    steps = [dict(step) for step in QC_STEPS]
+    if not named_file:
+        steps[0].pop("params")  # The model may not invent a path.
+    events, failed = await _pdf_turn(monkeypatch, _add_steps(steps, _qc_links()), ModelTurn("Done: I drafted it."))
+
+    assert failed is None and not [step for step in events if step.type == "error"]
+    [answer] = [step for step in events if step.type == "tool_result"]
+    assert answer.status == "completed", answer.result
+    [proposal] = [step for step in events if step.type == "propose_changes"]
+    assert "cannot run yet" not in proposal.description
+    drafted = {node["id"]: node["position"] for node in answer.result["result"]["workflow"]["nodes"]}
+    assert {node["id"]: node["position"] for node in proposal.workflow["nodes"]} == drafted
+    assert len(proposal.workflow["edges"]) == len(_qc_links())
+    [reads] = [node for node in proposal.workflow["nodes"] if node["type"] == "input_fastq"]
+    assert reads["params"]["reads"] == (["sample_R1.fastq.gz"] if named_file else "")
+    checked = assistant.execute_tool("validate_workflow", {}, assistant.ToolContext(
+        workflow=proposal.workflow, registry=NodeRegistry.create_isolated()))["result"]
+    assert checked["valid"], checked["errors"]
+
+
+@pytest.mark.asyncio
+async def test_the_inputs_a_pdf_draft_lacks_stand_beside_its_steps(monkeypatch: pytest.MonkeyPatch) -> None:
+    steps = [step for step in QC_STEPS if step["name"] != "reads"]
+    links = [link for link in _qc_links() if link["from_node"] != "reads"]
+    events, _failed = await _pdf_turn(monkeypatch, _add_steps(steps, links), ModelTurn("Done."))
+    [answer] = [step for step in events if step.type == "tool_result"]
+    assert answer.status == "completed", answer.result
+    [proposal] = [step for step in events if step.type == "propose_changes"]
+    drafted = {node["id"]: node["position"] for node in answer.result["result"]["workflow"]["nodes"]}
+    places = {node["id"]: node["position"] for node in proposal.workflow["nodes"]}
+    added = places.keys() - drafted.keys()
+    assert added and {node_id: places[node_id] for node_id in drafted} == drafted
+    for node_id in added:
+        [reader] = {edge["to"]["node"] for edge in proposal.workflow["edges"] if edge["from"]["node"] == node_id}
+        assert places[node_id][0] < places[reader][0]
+
+
+@pytest.mark.asyncio
+async def test_a_half_built_pdf_draft_survives_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    half = _add_steps([{"name": "trim", "type": "fastp"}, {"name": "view", "type": "table_preview"}], [])
+    events, failed = await _pdf_turn(monkeypatch, half, RuntimeError("Private AI: the credits do not cover this."))
+    assert str(failed) == "Private AI: the credits do not cover this."
+    [proposal] = [step for step in events if step.type == "propose_changes"]
+    assert {"fastp", "table_preview"} <= {node["type"] for node in proposal.workflow["nodes"]}

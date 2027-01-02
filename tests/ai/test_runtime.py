@@ -5,6 +5,7 @@ import asyncio
 
 import pytest
 
+from bionodulo.ai import runtime
 from bionodulo.ai.runtime import ChatStep, ModelTurn, run_turn
 
 
@@ -155,22 +156,14 @@ async def test_unknown_tool_and_nested_domain_error_are_reported_as_failures() -
 
 
 @pytest.mark.asyncio
-async def test_round_limit_and_empty_reply_are_visible_failures() -> None:
-    async def looping_model(_messages, _on_text):
-        return ModelTurn("", [call()])
-
+async def test_an_empty_reply_is_a_visible_failure() -> None:
     async def execute(_name, _arguments):
         return {"status": "ok"}
-
-    limited = await drive(looping_model, execute, max_rounds=1)
-    assert [step.type for step in limited.steps].count("tool_call") == 1
-    assert limited.steps[-1].type == "error"
-    assert "limit" in limited.steps[-1].content
 
     async def empty_model(_messages, _on_text):
         return ModelTurn(" ")
 
-    with pytest.raises(RuntimeError, match="empty response"):
+    with pytest.raises(runtime.TurnError, match="The answer was empty"):
         await drive(empty_model, execute)
 
 
@@ -192,3 +185,143 @@ async def test_only_mutating_tool_results_propose_workflow_changes(mutates: bool
     assert response.reply == "Done"
     assert response.proposed_workflow == (workflow if mutates else None)
     assert any(step.type == "propose_changes" for step in response.steps) is mutates
+
+
+DRAFT = {"nodes": [{"id": "trim"}], "edges": []}
+
+
+async def build(_name, _arguments):
+    return {"status": "ok", "mutates": True, "result": {"workflow": DRAFT}}
+
+
+async def look(_name, _arguments):
+    return {"status": "ok"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("execute", "how"), [(build, runtime.APPLY_AND_GO_ON), (look, runtime.GO_ON)], ids=["built", "only-looked"])
+async def test_a_turn_out_of_rounds_keeps_what_it_built_and_says_how_to_go_on(execute, how: str) -> None:
+    async def looping_model(_messages, _on_text):
+        return ModelTurn("Adding the next step.", [call()])
+
+    response = await drive(looping_model, execute, max_rounds=2)
+    assert [step.type for step in response.steps].count("tool_call") == 2
+    assert "error" not in [step.type for step in response.steps]
+    assert [step.workflow for step in response.steps if step.type == "propose_changes"] == ([DRAFT] if execute is build else [])
+    assert response.steps[-1].type == "reply"
+    assert response.reply == response.steps[-1].content == f"{runtime.OUT_OF_ROUNDS} {how}"
+    assert "not finished" in response.reply and '"go on"' in response.reply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", ["request_timeout", "model_timeout"])
+async def test_a_turn_out_of_time_keeps_what_it_built_and_wrote(limit: str) -> None:
+    rounds = 0
+
+    async def slow_model(_messages, on_text):
+        nonlocal rounds
+        rounds += 1
+        if rounds == 1:
+            on_text("I add the trimming.")
+            return ModelTurn("I add the trimming.", [call()])
+        on_text("The workflow now ")
+        on_text("trims the reads")
+        await asyncio.Event().wait()
+
+    live: list[ChatStep] = []
+    response = await drive(slow_model, build, on_step=live.append, **{limit: 0.2})
+    assert [step.workflow for step in response.steps if step.type == "propose_changes"] == [DRAFT]
+    assert "error" not in [step.type for step in live]
+    # What it was writing stays, and what it had said before a tool is not said twice.
+    assert live[-1].type == "reply"
+    assert live[-1].content == response.reply == (
+        f"The workflow now trims the reads\n\n{runtime.OUT_OF_TIME} {runtime.APPLY_AND_GO_ON}")
+
+
+@pytest.mark.asyncio
+async def test_a_turn_out_of_time_during_a_tool_keeps_what_it_built_before() -> None:
+    rounds = 0
+
+    async def model(_messages, _on_text):
+        return ModelTurn("", [call(call_id=f"call-{rounds}")])
+
+    async def execute(_name, _arguments):
+        nonlocal rounds
+        rounds += 1
+        if rounds == 2:
+            await asyncio.Event().wait()
+        return await build(_name, _arguments)
+
+    response = await drive(model, execute, request_timeout=0.2)
+    assert response.proposed_workflow == DRAFT
+    assert response.reply == f"{runtime.OUT_OF_TIME} {runtime.APPLY_AND_GO_ON}"
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_never_began_is_still_a_timeout() -> None:
+    async def never_model(_messages, _on_text):
+        await asyncio.Event().wait()
+
+    with pytest.raises(TimeoutError):
+        await drive(never_model, look, request_timeout=0.05)
+
+
+@pytest.mark.asyncio
+async def test_a_proposal_that_was_taken_back_is_not_spoken_of() -> None:
+    async def looping_model(_messages, _on_text):
+        return ModelTurn("", [call()])
+
+    def refuse(step: ChatStep) -> None:
+        if step.type == "propose_changes":
+            step.workflow = None
+
+    response = await drive(looping_model, build, on_step=refuse, max_rounds=1)
+    assert response.reply == f"{runtime.OUT_OF_ROUNDS} {runtime.GO_ON}"
+
+
+@pytest.mark.asyncio
+async def test_an_error_in_a_later_round_comes_after_what_was_built() -> None:
+    rounds = 0
+
+    async def failing_model(_messages, _on_text):
+        nonlocal rounds
+        rounds += 1
+        if rounds == 2:
+            raise RuntimeError("no credits left")
+        return ModelTurn("", [call()])
+
+    live: list[ChatStep] = []
+    with pytest.raises(RuntimeError, match="no credits left"):
+        await drive(failing_model, build, on_step=live.append)
+    assert [step.type for step in live][-2:] == ["status", "propose_changes"]
+    assert live[-1].workflow == DRAFT
+
+
+@pytest.mark.asyncio
+async def test_an_error_before_anything_was_built_proposes_nothing_and_stop_neither() -> None:
+    async def failing_model(_messages, _on_text):
+        raise RuntimeError("refused")
+
+    live: list[ChatStep] = []
+    with pytest.raises(RuntimeError, match="refused"):
+        await drive(failing_model, build, on_step=live.append)
+    assert [step.type for step in live] == ["status"]
+
+    rounds = 0
+    waiting = asyncio.Event()
+
+    async def model(_messages, _on_text):
+        nonlocal rounds
+        rounds += 1
+        if rounds == 2:
+            waiting.set()
+            await asyncio.Event().wait()
+        return ModelTurn("", [call()])
+
+    live.clear()
+    task = asyncio.create_task(drive(model, build, on_step=live.append))
+    await waiting.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert "propose_changes" not in [step.type for step in live]

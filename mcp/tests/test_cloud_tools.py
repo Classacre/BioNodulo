@@ -159,6 +159,16 @@ class RunSizingTests(unittest.IsolatedAsyncioTestCase):
             await server.list_runs()
             client.return_value.get.assert_awaited_with("/api/runs", params={"view": "summary"})
 
+    async def test_an_answer_of_the_hosted_ai_is_waited_for_and_a_private_model_has_its_own_address(self):
+        with patch.object(server, "_cloud_client") as client:
+            client.return_value.post = AsyncMock(return_value={})
+            for model, path in (("bionodulo-ai", "/api/ai/proxy/v1/chat/completions"),
+                                ("bionodulo-private-claude-sonnet", "/api/ai/proxy/private/v1/chat/completions")):
+                with self.subTest(model=model):
+                    await server.chat_with_bionodulo_ai("Hi", model=model)
+                    client.return_value.post.assert_awaited_with(
+                        path, json={"model": model, "messages": [{"role": "user", "content": "Hi"}], "stream": False}, timeout=290)
+
     def test_the_submit_description_shows_sizes_and_the_input_shape(self):
         doc = server.submit_run.__doc__
         self.assertIn("extreme 128/1024", doc)

@@ -55,9 +55,13 @@ class CloudClient:
         params: dict[str, Any] | None = None,
         json: Any = None,
         envelope: bool = False,
+        timeout: float | None = None,
     ) -> Any:
-        """The answer's ``data``, or with ``envelope`` the whole body (a listing's cursor sits beside its data)."""
-        resp = await self._send(method, path, params=params, json=json)
+        """The answer's ``data``, or with ``envelope`` the whole body (a listing's cursor sits beside its data).
+
+        ``timeout``: seconds to wait for this one answer, where the client's own are too few.
+        """
+        resp = await self._send(method, path, params=params, json=json, timeout=timeout)
         return self._handle(resp, method, path, envelope=envelope)
 
     async def redirect_target(self, path: str, *, params: dict[str, Any] | None = None) -> str:
@@ -86,6 +90,7 @@ class CloudClient:
         *,
         params: dict[str, Any] | None = None,
         json: Any = None,
+        timeout: float | None = None,
     ) -> httpx.Response:
         headers = {
             "User-Agent": USER_AGENT,
@@ -97,7 +102,7 @@ class CloudClient:
             headers["X-Team-Id"] = self._team_id
         try:
             async with httpx.AsyncClient(
-                base_url=self._base_url, headers=headers, timeout=self._timeout
+                base_url=self._base_url, headers=headers, timeout=timeout or self._timeout
             ) as client:
                 return await client.request(method, path, params=params, json=json)
         except httpx.RequestError as exc:

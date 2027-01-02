@@ -94,6 +94,14 @@ class InstallerTests(unittest.TestCase):
             self.assertIn("other", config["mcp_servers"])
             self.assertNotIn("CLERK_SECRET_KEY", path.read_text(encoding="utf-8"))
 
+    def test_codex_waits_longer_for_a_tool_than_the_longest_answer_takes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "config.toml"
+            with patch("bionodulo_mcp.install._codex_config_path", return_value=path):
+                install_clients(client="codex", mode="personal")
+            config = tomllib.loads(path.read_text(encoding="utf-8"))
+            self.assertGreater(config["mcp_servers"]["bionodulo"]["tool_timeout_sec"], server.AI_ANSWER_SECONDS)
+
     def test_remote_rejects_accidental_owner_secret(self):
         with self.assertRaisesRegex(ValueError, "explicit --mode personal"):
             install_clients(client="codex", clerk_secret_key="test-secret")

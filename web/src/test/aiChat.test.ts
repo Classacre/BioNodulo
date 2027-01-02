@@ -111,6 +111,51 @@ describe('assistant connection deadlines', () => {
     }
   });
 
+  /** A stream that only says every ten seconds that it is alive, as the engine does while a model thinks. */
+  function heartbeats(seconds: number): Response {
+    const encoder = new TextEncoder();
+    return new Response(new ReadableStream({
+      start(controller) {
+        let passed = 0;
+        const timer = window.setInterval(() => {
+          passed += 10;
+          if (passed < seconds) { controller.enqueue(encoder.encode(': heartbeat\n\n')); return; }
+          window.clearInterval(timer);
+          controller.enqueue(encoder.encode('data: {"type":"reply","content":"Thought about it"}\n\ndata: [DONE]\n\n'));
+          controller.close();
+        }, 10_000);
+      },
+    }), { headers: { 'Content-Type': 'text/event-stream' } });
+  }
+
+  it('waits out the longest turn of a private model, which only shows that it is alive', async () => {
+    vi.useFakeTimers();
+    try {
+      // PRIVATE_REQUEST_TIMEOUT_SECONDS in bionodulo/ai/assistant.py.
+      vi.mocked(apiRequest).mockResolvedValueOnce(heartbeats(260));
+      const steps: AIChatStep[] = [];
+      const pending = streamAIChat({}, step => steps.push(step));
+      await vi.advanceTimersByTimeAsync(260_000);
+      await expect(pending).resolves.toBeUndefined();
+      expect(steps.map(step => step.content)).toEqual(['Thought about it']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends a turn that goes on after that', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(apiRequest).mockResolvedValueOnce(heartbeats(600));
+      const pending = streamAIChat({}, vi.fn());
+      const assertion = expect(pending).rejects.toThrow('exceeded the time limit');
+      await vi.advanceTimersByTimeAsync(270_001);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('still times out a connected stream that stops sending activity', async () => {
     vi.useFakeTimers();
     try {

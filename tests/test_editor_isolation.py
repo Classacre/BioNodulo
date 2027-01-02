@@ -130,6 +130,18 @@ def test_shared_chat_uses_only_the_proxy_verified_identity(
     assert calls[0]["provider"] == HOSTED_PROVIDER
     assert calls[0]["model"] == HOSTED_MODEL
     assert calls[0]["api_base"] == hosted_api_base()
+    assert calls[0]["extra_headers"] == {}
+
+    # A private model of the website and the person's team may be named, and nothing else.
+    chosen = {**body, "assistant_model": "bionodulo-private-claude-opus", "team_id": "team-1"}
+    signed_in = {"X-Bionodulo-Authorization": "Bearer verified-test-token"}
+    assert editor_client.post(endpoint, json=chosen, headers=signed_in).status_code == 200
+    assert {key: calls[1][key] for key in ("provider", "model", "api_key", "api_base", "extra_headers")} == {
+        "provider": HOSTED_PROVIDER, "model": "bionodulo-private-claude-opus", "api_key": "verified-test-token",
+        "api_base": "https://cloud.bionodulo.com/api/ai/proxy/private/v1", "extra_headers": {"X-Team-Id": "team-1"},
+    }
+    assert editor_client.post(endpoint, json={**chosen, "assistant_model": "gpt-4.1"}, headers=signed_in).status_code == 422
+    assert len(calls) == 2
 
 
 def test_stream_emits_live_steps_and_terminal_error(editor_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

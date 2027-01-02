@@ -1,0 +1,26 @@
+/* The assistant's message row with the model button, and the menu of models.
+   The button and the field share a line while the field keeps room for a
+   sentence; in a narrow drawer the field and Send take the line below. */
+.ai-input-main { display: flex; flex: 1 1 0; gap: 8px; min-width: 0; }
+.ai-input-row.has-model { flex-wrap: wrap; align-items: center; }
+.ai-input-row.has-model .ai-input-main { flex-basis: 300px; }
+.btn.ai-model-button { gap: 4px; min-width: 0; min-height: 30px; padding: 0 8px; color: var(--text-2); font-size: 12px; font-weight: 500; text-align: left; overflow-wrap: anywhere; }
+.btn.ai-model-button:hover, .btn.ai-model-button[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
+.btn.ai-model-button > svg { flex: none; }
+
+/* It opens above the message row and keeps clear of it in a low window too: then the models scroll, and the line under them stays. */
+.bio-context-menu.ai-model-menu {
+  width: max-content;
+  max-width: min(300px, calc(100vw - 16px));
+  max-height: min(440px, calc(100vh - 140px));
+  padding-bottom: 0;
+  overflow-y: auto;
+  scroll-padding: 5px 0 40px;
+}
+.ai-model-menu .bio-context-item { align-items: flex-start; }
+.ai-model-menu .bio-context-item-icon { height: 18px; }
+.ai-model-option { flex: 1 1 auto; min-width: 0; line-height: 18px; overflow-wrap: anywhere; }
+.ai-model-maker { margin-left: 4px; color: var(--text-2); font-size: 11px; }
+.ai-model-cost { display: block; color: var(--text-2); font-size: 11px; line-height: 16px; }
+.ai-model-menu > .bio-context-custom:last-child { position: sticky; bottom: 0; background: var(--surface); }
+.ai-model-note { padding: 7px 9px 9px; border-top: 1px solid var(--border); color: var(--text-2); font-size: 11px; line-height: 1.45; }

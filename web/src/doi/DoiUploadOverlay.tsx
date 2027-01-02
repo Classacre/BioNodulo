@@ -82,6 +82,11 @@ export function DoiUploadOverlay({
         >
           {t('doiFlow.uploadDropzone')}
         </button>
+        {request.cost && (
+          <p style={{ margin: '12px 0 0', fontSize: 14, color: 'var(--text)' }}>
+            {request.cost}
+          </p>
+        )}
         {request.refusal && (
           <p role="alert" style={{ margin: '12px 0 0', fontSize: 14, color: 'var(--danger)' }}>
             {request.refusal}

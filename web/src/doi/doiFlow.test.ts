@@ -98,6 +98,9 @@ function makeHarness(fetchImpl: typeof fetch, signedIn = false): Harness {
   const deps: DoiFlowDeps = {
     objectInfo,
     signedIn,
+    agreeToCost: async () => ({}),
+    agreeToUploadCost: async () => ({ agreed: true }),
+    restoreLink: () => {},
     createCloudTab: async () => {
       throw new Error('not signed in');
     },
@@ -339,6 +342,18 @@ describe('runDoiFlow', () => {
     expect(String(wf.nodes[0].params.text)).toContain('no incoming or outgoing valid suggested connection');
   });
 
+  it('lays no step over another, however many settings they have', async () => {
+    const settings = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`setting_${index}`, { type: 'INT', default: 1 }]));
+    const tall = { ...objectInfo.fastqc, input_types: { required: settings } };
+    const h = makeHarness(async () => jsonResponse(200, { result: { ...ANALYSIS_OK.result, workflowSuggestion: {
+      recommendedNodes: ['FastQC', 'FastQC again'].map(name => ({ name, nodeType: 'fastqc', category: 'qc', reason: 'check' })), suggestedConnections: [],
+    } } }));
+    await runDoiFlow('10.1/x', { ...h.deps, objectInfo: { fastqc: tall } as unknown as ObjectInfo });
+    const [first, second] = h.getWf().nodes.filter(node => node.type === 'fastqc').map(node => node.position);
+    // Twelve rows of settings and the header.
+    expect(Math.abs(second[1] - first[1])).toBeGreaterThan(12 * 24 + 32);
+  });
+
   it('leaves incompatible steps unconnected and explains the gap', async () => {
     const h = makeHarness(async () => jsonResponse(200, {
       result: {
@@ -552,5 +567,161 @@ describe('runDoiFlow', () => {
     expect(wf.nodes[0].type).toBe('note');
     expect(h.notices.at(-1)?.kind).toBe('error');
     expect(wf.name).toBe('Analysis failed');
+  });
+});
+
+describe('an analysis that private AI makes', () => {
+  const said = 'Private AI: the credits of your team do not cover this paper. Buy credits under Billing.';
+  const stream = (event: unknown) => new Response(`data: ${JSON.stringify(event)}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+  const closed = () => jsonResponse(409, { needsUpload: true, paper: { title: 'Closed Paper' } });
+
+  it('asks before anything is sent or made, and leaves nothing behind after "not now"', async () => {
+    const sent = vi.fn(async () => jsonResponse(200, ANALYSIS_OK));
+    const h = makeHarness(sent);
+    const addLocalTab = vi.fn();
+    const dismiss = vi.fn();
+    const agreeToCost = vi.fn(async () => null);
+    await runDoiFlow('10.1/x', { ...h.deps, addLocalTab, agreeToCost, notify: { ...h.deps.notify, dismiss } });
+    expect(agreeToCost).toHaveBeenCalledWith('10.1/x');
+    expect(sent).not.toHaveBeenCalled();
+    expect(addLocalTab).not.toHaveBeenCalled();
+    expect(h.getWf().nodes).toEqual([]);
+    expect(h.notices).toEqual([]);
+    expect(dismiss).toHaveBeenCalledOnce();
+    expect(h.progress.at(-1)).toBe('');
+  });
+
+  it('starts once the person agreed, and says what a PDF costs beside its button', async () => {
+    const h = makeHarness(async url => String(url).includes('/ai/analyze') ? closed() : jsonResponse(200, ANALYSIS_OK));
+    const flow = runDoiFlow('10.1/closed', { ...h.deps, agreeToCost: async () => ({ uploadCost: 'About 15 credits.' }) });
+    await vi.waitFor(() => expect(h.uploadReq).not.toBeNull());
+    expect(h.uploadReq!.cost).toBe('About 15 credits.');
+    // Also after a file that was not taken.
+    h.uploadReq!.onFile(new File([new Uint8Array(MAX_PDF_BYTES + 1)], 'large.pdf'));
+    expect(h.uploadReq!.cost).toBe('About 15 credits.');
+    h.uploadReq!.onFile(new File(['pdf'], 'paper.pdf'));
+    await flow;
+    expect(h.getWf().nodes.map(node => node.type)).toContain('trim_galore');
+  });
+
+  it('asks before it sends a PDF for which no cost was shown, and then names it', async () => {
+    const sent: Array<string | null> = [];
+    const h = makeHarness((async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes('/ai/analyze')) return closed();
+      sent.push(new Headers(init?.headers).get('X-Private-AI'));
+      return jsonResponse(200, ANALYSIS_OK);
+    }) as typeof fetch);
+    // The visitor of a free flow signed in to a team with private AI meanwhile, and says no first.
+    const cost = { private: true, uploadCost: 'About 15 credits.' };
+    const agreeToUploadCost = vi.fn(async () => ({ ...cost, agreed: false }));
+    const flow = runDoiFlow('10.1/closed', { ...h.deps, agreeToUploadCost });
+    await vi.waitFor(() => expect(h.uploadReq).not.toBeNull());
+    expect(h.uploadReq!.cost).toBeUndefined();
+    h.uploadReq!.onFile(new File(['pdf'], 'paper.pdf'));
+    await vi.waitFor(() => expect(h.uploadReq?.cost).toBe('About 15 credits.'));
+    expect(sent).toEqual([]);
+
+    // The window names the cost now: what is dropped there is agreed.
+    h.uploadReq!.onFile(new File(['pdf'], 'paper.pdf'));
+    await flow;
+    expect(agreeToUploadCost).toHaveBeenCalledOnce();
+    expect(sent).toEqual(['required']);
+    expect(h.getWf().nodes.map(node => node.type)).toContain('trim_galore');
+  });
+
+  it('asks nothing again where the cost stood beside the button', async () => {
+    const h = makeHarness(async url => (String(url).includes('/ai/analyze') ? closed() : jsonResponse(200, ANALYSIS_OK)));
+    const agreeToUploadCost = vi.fn(async () => ({ agreed: true }));
+    const flow = runDoiFlow('10.1/closed', { ...h.deps, agreeToUploadCost, agreeToCost: async () => ({ private: true, uploadCost: 'About 15 credits.' }) });
+    await vi.waitFor(() => expect(h.uploadReq).not.toBeNull());
+    h.uploadReq!.onFile(new File(['pdf'], 'paper.pdf'));
+    await flow;
+    expect(agreeToUploadCost).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the paper', async (): Promise<Response> => jsonResponse(401, { error: 'Your sign-in could not be read.' })],
+    ['the PDF', async (url?: unknown): Promise<Response> => (String(url).includes('/ai/analyze') ? closed() : jsonResponse(401, { error: 'x' }))],
+  ])('says that the sign-in could not be read for %s, and lets a reload start it again', async (_what, website) => {
+    const h = makeHarness(website as typeof fetch);
+    const restoreLink = vi.fn();
+    const flow = runDoiFlow('10.1/x', { ...h.deps, restoreLink });
+    await Promise.race([flow, vi.waitFor(() => expect(h.uploadReq).not.toBeNull())]);
+    h.uploadReq?.onFile(new File(['pdf'], 'paper.pdf'));
+    await flow;
+    expect(h.notices.at(-1)).toEqual({ kind: 'error', title: 'Your sign-in could not be read.', message: 'Reload the page to read this paper again.' });
+    expect(h.getWf().nodes[0].params.text).toBe('Your sign-in could not be read.\n\nReload the page to read this paper again.');
+    expect(restoreLink).toHaveBeenCalledOnce();
+  });
+
+  it('renews the session once and sends the PDF again when it ran out while the person looked for it', async () => {
+    const { registerTokenRefresher } = await import('../auth/authStorage');
+    registerTokenRefresher(async () => 'renewed');
+    let uploads = 0;
+    const h = makeHarness(async url => {
+      if (String(url).includes('/ai/analyze')) return closed();
+      uploads += 1;
+      return uploads === 1 ? jsonResponse(401, {}) : jsonResponse(200, ANALYSIS_OK);
+    });
+    const flow = runDoiFlow('10.1/closed', h.deps);
+    await vi.waitFor(() => expect(h.uploadReq).not.toBeNull());
+    h.uploadReq!.onFile(new File(['pdf'], 'paper.pdf'));
+    await flow;
+    registerTokenRefresher(null);
+    expect(uploads).toBe(2);
+    expect(h.getWf().nodes.map(node => node.type)).toContain('trim_galore');
+  });
+
+  it.each([
+    ['has nobody else read a paper that the person gave to private AI', { private: true, uploadCost: 'About 15 credits.' }, 'required'],
+    ['asks for nothing when it is not known who reads', { uploadCost: 'It may cost credits.' }, null],
+    ['asks for nothing when free services read', {}, null],
+  ])('%s', async (_what, terms, header) => {
+    const sent: Array<[string, string | null]> = [];
+    const h = makeHarness((async (url: RequestInfo | URL, init?: RequestInit) => {
+      sent.push([String(url), new Headers(init?.headers).get('X-Private-AI')]);
+      return String(url).includes('/ai/analyze') ? closed() : jsonResponse(403, { error: said });
+    }) as typeof fetch);
+    const flow = runDoiFlow('10.1/closed', { ...h.deps, agreeToCost: async () => terms });
+    await vi.waitFor(() => expect(h.uploadReq).not.toBeNull());
+    h.uploadReq!.onFile(new File(['pdf'], 'paper.pdf'));
+    await flow;
+    expect(sent).toEqual([['/api/ai/analyze', header], ['/api/ai/upload', header]]);
+    expect(h.notices.at(-1)?.message).toBe(said);
+  });
+
+  it.each([
+    ['an answer with status 402', () => jsonResponse(402, { error: said })],
+    ['an answer with status 429', () => jsonResponse(429, { error: said })],
+    ['an answer with status 503', () => jsonResponse(503, { error: said })],
+    ['the last event of the stream', () => stream({ type: 'final', status: 422, payload: { error: said } })],
+  ])('shows its error as the website wrote it, from %s', async (_from, answer) => {
+    const h = makeHarness(async () => answer());
+    await runDoiFlow('10.1/x', h.deps);
+    expect(h.notices.at(-1)).toEqual({ kind: 'error', title: 'We could not build a workflow from this paper.', message: said });
+    // Nothing beside it says to try another paper.
+    expect(h.getWf().nodes.map(node => node.params.text)).toEqual([said]);
+  });
+
+  it.each([402, 403, 500, 503, 504])('shows it for an upload with status %i too', async status => {
+    const h = makeHarness(async url => String(url).includes('/ai/analyze') ? closed() : jsonResponse(status, { error: said }));
+    const flow = runDoiFlow('10.1/closed', h.deps);
+    await vi.waitFor(() => expect(h.uploadReq).not.toBeNull());
+    h.uploadReq!.onFile(new File(['pdf'], 'paper.pdf'));
+    await flow;
+    expect(h.notices.at(-1)?.message).toBe(said);
+  });
+
+  it('shows up to 600 characters of it, as one line', async () => {
+    const h = makeHarness(async () => jsonResponse(503, { error: `Private AI: first\nsecond ${'x'.repeat(700)}` }));
+    await runDoiFlow('10.1/x', h.deps);
+    expect(h.notices.at(-1)?.message).toMatch(/^Private AI: first second x+$/);
+    expect(h.notices.at(-1)?.message).toHaveLength(600);
+  });
+
+  it('still keeps every other text of the website to itself', async () => {
+    const h = makeHarness(async () => jsonResponse(500, { error: 'upstream secret-model failed' }));
+    await runDoiFlow('10.1/x', h.deps);
+    expect(h.notices.at(-1)?.message).toBe('You can try another DOI, or upload the PDF if you have it.');
   });
 });

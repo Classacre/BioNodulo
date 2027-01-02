@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from bionodulo.ai.hosted import PRIVATE_MODEL_PREFIX
 from bionodulo.contract.preflight import CloudRunValues
 
 # Upper bound on nodes in a single submitted workflow — a sanity guard against
@@ -35,6 +36,9 @@ AI_MAX_MESSAGE_CHARS = 200_000
 AI_MAX_HISTORY_ITEMS = 200
 AI_MAX_FILES = 5
 AI_MAX_FILE_CONTENT_CHARS = 7_000_000
+#: The id of a private model, as the website lists it in ``Credits.assistant``.
+_ASSISTANT_MODEL_PATTERN = rf"^{PRIVATE_MODEL_PREFIX}[a-z0-9][a-z0-9._-]{{0,63}}$"
+_TEAM_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 
 _HistoryValue = Annotated[str, StringConstraints(max_length=AI_MAX_MESSAGE_CHARS)]
 
@@ -189,6 +193,9 @@ class AIChatRequest(BaseModel):
     )
     provider: str | None = Field(None, description="LLM provider override")
     model: str | None = Field(None, description="Model name override")
+    # Both are read only when the hosted assistant answers, and the website checks them again.
+    assistant_model: str | None = Field(None, pattern=_ASSISTANT_MODEL_PATTERN, description="Private model of the hosted assistant")
+    team_id: str | None = Field(None, pattern=_TEAM_ID_PATTERN, description="Team the person works in, for the hosted assistant")
     files: list[AIChatFile] = Field(default_factory=list, max_length=AI_MAX_FILES, description="Attached files")
 
     @field_validator("history", mode="before")

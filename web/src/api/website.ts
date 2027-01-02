@@ -465,6 +465,7 @@ export async function getCloudCredits(): Promise<Credits | null> {
       monthlyCredits: j.monthlyCredits ?? 0,
       usedCredits: j.usedCredits ?? 0,
       plan: j.plan ?? '',
+      assistant: j.assistant,
     };
   } catch {
     return null;

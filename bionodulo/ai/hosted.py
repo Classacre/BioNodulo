@@ -1,12 +1,17 @@
 """Hosted assistant: run the AI through BioNodulo's cloud, not a user's own key.
 
-The assistant is included free with the product: *we* hold the upstream
-credential, and inference runs on a hosted state-of-the-art model. The proxy
-limits how many requests a person sends in a minute; there is no daily quota
-to use up. It follows that the desktop app must never see the credential, and
-must never learn who the upstream provider is or which model answered: the key
-and the provider's hostnames live only in the cloud, behind an authenticated
-proxy that speaks the ordinary OpenAI Chat Completions wire format.
+*We* hold the upstream credential, so the desktop app must never see it: the
+key and the provider's hostnames live only in the cloud, behind an
+authenticated proxy that speaks the ordinary OpenAI Chat Completions wire
+format. The website decides by the plan of the person's team who answers:
+
+- on the free plan free services of third parties, at no cost. Which one it
+  was is not told. The proxy limits how many requests a person sends in a
+  minute; there is no daily quota to use up;
+- on a paid plan private AI: models of several makers, run where nothing is
+  stored and paid with the team's credits. The website names them to the editor
+  (`Credits.assistant` of the contract), a request may ask for one by its id,
+  and what goes wrong is told in words of the website's own.
 
 So the local backend calls the cloud proxy and authenticates as the signed-in
 user, borrowing the bearer token the editor already sends with every local
@@ -36,12 +41,30 @@ DEFAULT_CLOUD_API = "https://cloud.bionodulo.com"
 #: `/chat/completions` to the base, so the proxy path ends at `/v1`.
 HOSTED_PROVIDER = "openai"
 
-#: Requested model. The proxy substitutes the hosted model whatever we ask
-#: for, so this is simply the neutral label the UI shows -- the hosted model's
-#: real identity is never exposed to the app.
+#: The model of a request that names none: the website decides who answers.
+#: A person of a paid team may name one of its private models instead
+#: (`assistant_model` of a chat request).
 HOSTED_MODEL = "bionodulo-ai"
 
+#: How the id of every private model begins.
+PRIVATE_MODEL_PREFIX = "bionodulo-private-"
+
+
+def is_private_model(model: str | None) -> bool:
+    """Whether a request asks for private AI by name."""
+    return (model or "").startswith(PRIVATE_MODEL_PREFIX)
+
+
+def may_be_private(model: str | None) -> bool:
+    """Whether private AI may answer a request: asked for by name, or by the decision of the website."""
+    return model == HOSTED_MODEL or is_private_model(model)
+
+
 PROXY_PATH = "/api/ai/proxy/v1"
+#: Only private AI answers here. A website from before private AI does not know
+#: this address and sends nothing on; at the other one it would have a free
+#: service answer, whatever model the request names.
+PRIVATE_PROXY_PATH = "/api/ai/proxy/private/v1"
 
 
 def _named_website() -> str:
@@ -59,9 +82,9 @@ def cloud_api_base() -> str:
     return (configured or website_address(_named_website()) or DEFAULT_CLOUD_API).rstrip("/")
 
 
-def hosted_api_base() -> str:
-    """Base URL LiteLLM should target for the hosted assistant."""
-    return f"{cloud_api_base()}{PROXY_PATH}"
+def hosted_api_base(model: str | None = None) -> str:
+    """Base URL LiteLLM should target for the hosted assistant, when it is asked for this model."""
+    return f"{cloud_api_base()}{PRIVATE_PROXY_PATH if is_private_model(model) else PROXY_PATH}"
 
 
 def bearer_from_headers(headers: object) -> str | None:
@@ -104,9 +127,9 @@ def is_hosted_enabled() -> bool:
 def hosted_unavailable_reason() -> str:
     """Why the assistant cannot run, phrased for the person reading it."""
     return (
-        "The AI assistant is free to use — just sign in to BioNodulo from the "
-        "account menu and it runs on our hosted model. Or add your own provider "
-        "API key in Settings to use the assistant with a model of your choice."
+        "To use the AI assistant, sign in to BioNodulo from the account menu: it "
+        "then runs on our hosted model. Or add your own provider API key in "
+        "Settings to use the assistant with a model of your choice."
     )
 
 
@@ -114,14 +137,44 @@ def hosted_unavailable_reason() -> str:
 _RESET_ISO_RE = re.compile(r"(?:reset_at|resets? at)[^0-9]{0,8}(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)", re.I)
 
 
-def friendly_hosted_error(exc: BaseException) -> str:
+#: How the website begins every error of private AI. LiteLLM keeps nothing of an
+#: error but its message, so this is what the app can know it by.
+PRIVATE_AI_MARK = "Private AI: "
+_PRIVATE_AI_MAX_CHARS = 500
+
+
+def _private_ai_text(text: str) -> str | None:
+    """What the website says of an error of private AI, without what LiteLLM put around it."""
+    # The last one: for an error inside a stream LiteLLM repeats the message in "Original exception: ...".
+    said = text.rpartition(PRIVATE_AI_MARK)[2].strip().splitlines() if PRIVATE_AI_MARK in text else []
+    return f"{PRIVATE_AI_MARK}{said[0]}"[:_PRIVATE_AI_MAX_CHARS] if said else None
+
+
+def _http_status(exc: BaseException | None) -> int | None:
+    """The status LiteLLM keeps on its errors, which the assistant raises on as the cause of its own."""
+    while exc is not None:
+        status = getattr(exc, "status_code", None)
+        if isinstance(status, int):
+            return status
+        exc = exc.__cause__
+    return None
+
+
+def friendly_hosted_error(exc: BaseException, model: str | None = None) -> str:
     """Translate a hosted-mode failure into a message safe to show a user.
 
-    The hosted path must never leak the upstream provider or model, so raw
-    LiteLLM/proxy error text is never passed through. A 429 can mean a brief
-    upstream rate limit, not exhaustion of a shared daily allowance.
+    Raw LiteLLM and proxy error text is never passed through: it could name the
+    upstream provider or model. The exception is a text of private AI, which
+    the website wrote for the person. A 429 can mean a brief upstream rate
+    limit, not exhaustion of a shared daily allowance.
     """
     text = str(exc)
+    private = _private_ai_text(text)
+    if private:
+        return private
+    if is_private_model(model) and _http_status(exc) == 404:
+        # A website from before private AI: it does not know the address.
+        return f"{PRIVATE_AI_MARK}the website cannot answer it at the moment. Nothing was sent to another service."
     lowered = text.lower()
     # The website's proxy answers a rate limit with error type
     # hosted_rate_limited and a reset_at that is null unless the upstream gave

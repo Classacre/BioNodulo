@@ -53,7 +53,16 @@ export default addSurfaceStrings({
       hosted: 'This assistant sends your messages, your workflow, attached files and the files and logs it reads to third-party AI providers on free tiers.',
       withoutKey: 'Without a key of your own, your messages, your workflow, attached files and the files and logs the assistant reads go to third-party AI providers on free tiers.',
       terms: 'Their terms may allow them to use this to improve their models. Do not send personal or confidential data.',
+      private: 'This assistant sends your messages, your workflow, attached files and the files and logs it reads to private AI.',
+      privateTerms: 'Nothing is stored there, and nobody trains on it. Do not send data about identifiable patients.',
+      literature: 'When it searches the literature, it sends search words to public databases such as PubMed.',
       more: 'What is sent',
+    },
+    models: {
+      choose: 'Choose the model',
+      cost_one: 'about {{count}} credit an answer',
+      cost_other: 'about {{count}} credits an answer',
+      note: 'Private AI. Nothing you send is stored.',
     },
     steps: {
       tool: 'Tool',

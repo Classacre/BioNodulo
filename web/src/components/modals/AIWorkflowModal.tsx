@@ -12,7 +12,8 @@ import { promptDialog } from '../../state/dialogs';
 import { logError } from '../../state/logging';
 import { toast } from '../ui';
 import { renderMarkdownToHtml } from '../../utils/markdown';
-import { cloudConfigAtom } from '../../state/appAtoms';
+import { isPrivateAiError } from '../../utils/privateAi';
+import { cloudAskAgainAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import { claimAssistantRun } from '../../features/runs/runSubmission';
@@ -32,6 +33,8 @@ import {
 } from '../../utils/aiAssistant';
 import { ChatWorkNote } from '../../features/auditLog/ChatWorkNote';
 import { AssistantDataNote } from './AssistantDataNote';
+import { AssistantModelButton } from './AssistantModelButton';
+import { useHostedAssistant } from './hostedAssistant';
 import { answerParts, AssistantWork, shownJson } from './AssistantWork';
 import {
   holdRunProposalDecisions,
@@ -126,6 +129,12 @@ interface ChatSession {
   createdAt: number;
   /** When the session was last opened or sent to; sessions saved before this field use createdAt. */
   usedAt?: number;
+  /**
+   * The private model it was last sent with. Its questions and answers go along
+   * with every next message, so that is for private AI only as well: without
+   * private AI the website refuses it, and no free service reads the chat.
+   */
+  privateModel?: string;
 }
 
 const STORAGE_KEY = 'bionodulo-ai-sessions';
@@ -436,6 +445,8 @@ function AIWorkflowSession({
   storageKey: string | null;
 }) {
   const { t } = useTranslation();
+  const { offered, models, model, teamId, mayAnswer } = useHostedAssistant();
+  const askAccountAgain = useSetAtom(cloudAskAgainAtom);
   const [sessions, setSessions] = useState<ChatSession[]>(() => {
     const saved = withRunProposalDecisions(loadSessions(storageKey, t('aiWorkflow.generation.interrupted')));
     return saved.length > 0 ? saved : [createSession(t('aiWorkflow.defaultSessionName'), t('aiWorkflow.greeting'))];
@@ -500,6 +511,18 @@ function AIWorkflowSession({
 
   const activeSession = sessions.find(s => s.id === activeSessionId) || sessions[0];
   const turns = activeSession?.turns || [];
+  const privateModelOfSession = activeSession?.privateModel;
+  // A message that named no model is answered by whom the website chose, which the answer does not
+  // tell. So the account is asked again, and when it says private AI, its first model answered:
+  // the chat is for private AI only from then on, like one that named it.
+  const sentUnnamed = useRef(new Set<string>());
+  useEffect(() => {
+    const sent = sentUnnamed.current;
+    if (!offered || sent.size === 0) return;
+    sentUnnamed.current = new Set();
+    const answered = offered.private ? offered.models[0]?.id : undefined;
+    if (answered) setSessions(prev => prev.map(s => (sent.has(s.id) && !s.privateModel ? { ...s, privateModel: answered } : s)));
+  }, [offered]);
 
   const skillMatches = skillQuery !== null ? filterSkills(skillQuery, availableSkills) : [];
   const skillDropdownVisible = skillQuery !== null && skillMatches.length > 0;
@@ -777,9 +800,10 @@ function AIWorkflowSession({
     setSending(true);
     const startedAt = Date.now();
     setNow(startedAt);
+    const privateModel = model?.id ?? (mayAnswer ? privateModelOfSession : undefined);
     const initialSteps: ChatStep[] = notice ? [{ type: 'status', content: notice, status: 'completed' }] : [];
     setSessions(prev => prev.map(s => s.id === sessionId
-      ? { ...s, usedAt: startedAt, turns: [...s.turns, { id: makeId(), role: 'assistant', steps: initialSteps, streaming: true, startedAt, lastActivityAt: startedAt }] }
+      ? { ...s, usedAt: startedAt, ...(privateModel ? { privateModel } : {}), turns: [...s.turns, { id: makeId(), role: 'assistant', steps: initialSteps, streaming: true, startedAt, lastActivityAt: startedAt }] }
       : s));
 
     const updateTurn = (update: (turn: ChatTurn) => ChatTurn) => {
@@ -803,6 +827,10 @@ function AIWorkflowSession({
       comments: workflow.comments,
     };
     const history = historyTurns.map(turn => ({ role: turn.role, content: historyContent(turn) }));
+    // Private AI refused: what this page knows of the plan may be out of date, and the model button and the "i" with it.
+    const noteError = (message: string) => {
+      if (isPrivateAiError(message)) askAccountAgain(times => times + 1);
+    };
     try {
       let terminalError = false;
       await streamAIChat({
@@ -811,8 +839,14 @@ function AIWorkflowSession({
         workflow_id: workflow.id || null,
         history,
         files: currentAttachments,
+        // A model that was named is never replaced by a free service, also when the plan has ended since.
+        ...(privateModel ? { assistant_model: privateModel } : {}),
+        ...(teamId ? { team_id: teamId } : {}),
       }, event => {
-        if (event.type === 'error') terminalError = true;
+        if (event.type === 'error') {
+          terminalError = true;
+          noteError(event.content);
+        }
         claimAssistantRun(event, workflow.name);
         const proposedRun = runProposalOf(event);
         const runProposalKey = proposedRun ? makeId() : undefined;
@@ -852,6 +886,7 @@ function AIWorkflowSession({
           : err.status === 401 ? t('aiWorkflow.error.signIn')
             : err.status === 429 ? t('aiWorkflow.error.quota') : message;
       }
+      noteError(message);
       updateTurn(turn => ({
         ...turn,
         streaming: false,
@@ -862,12 +897,16 @@ function AIWorkflowSession({
           : [...(turn.steps || []), { type: stopped ? 'status' : 'error', content: message, status: stopped ? 'completed' : 'error' }],
       }));
     } finally {
+      if (!privateModel && mayAnswer) {
+        sentUnnamed.current.add(sessionId);
+        askAccountAgain(times => times + 1);
+      }
       if (requestIdRef.current === requestId) {
         inFlightRef.current = null;
         setSending(false);
       }
     }
-  }, [activeSessionId, turns, workflow, t, storageKey]);
+  }, [activeSessionId, turns, workflow, t, storageKey, model, teamId, mayAnswer, privateModelOfSession, askAccountAgain]);
 
   const send = useCallback(async () => {
     if ((!input.trim() && !attachments.length) || sending) return;
@@ -1329,7 +1368,7 @@ function AIWorkflowSession({
           ))}
         </div>
       )}
-      <div className="ai-input-row">
+      <div className={`ai-input-row${model ? ' has-model' : ''}`}>
         <button
           className="btn btn-icon btn-sm"
           onClick={() => fileInputRef.current?.click()}
@@ -1344,27 +1383,30 @@ function AIWorkflowSession({
           multiple
           onChange={handleFileSelect}
         />
-        <AssistantDataNote>
-          <input
-            type="text"
-            className="text-input"
-            value={input}
-            onChange={e => handleInputChange(e.target.value)}
-            onKeyDown={handleInputKeyDown}
-            onPaste={handlePaste}
-            placeholder={t('aiWorkflow.input.placeholder')}
-            disabled={sending}
-          />
-        </AssistantDataNote>
-        {sending ? (
-          <button className="btn btn-secondary" onClick={stop} title={t('aiWorkflow.generation.stopTitle')}>
-            {t('aiWorkflow.generation.stop')}
-          </button>
-        ) : (
-          <button className="btn btn-primary" onClick={send} disabled={sending}>
-            {t('aiWorkflow.input.send')}
-          </button>
-        )}
+        {model && <AssistantModelButton models={models} model={model} />}
+        <div className="ai-input-main">
+          <AssistantDataNote>
+            <input
+              type="text"
+              className="text-input"
+              value={input}
+              onChange={e => handleInputChange(e.target.value)}
+              onKeyDown={handleInputKeyDown}
+              onPaste={handlePaste}
+              placeholder={t('aiWorkflow.input.placeholder')}
+              disabled={sending}
+            />
+          </AssistantDataNote>
+          {sending ? (
+            <button className="btn btn-secondary" onClick={stop} title={t('aiWorkflow.generation.stopTitle')}>
+              {t('aiWorkflow.generation.stop')}
+            </button>
+          ) : (
+            <button className="btn btn-primary" onClick={send} disabled={sending}>
+              {t('aiWorkflow.input.send')}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -1470,8 +1512,9 @@ function StepRenderer({ step, onApply, applyDisabled, elsewhere = null, onShowWo
 
     case 'error':
       return <div className="ai-step-error" role="alert">
-        <Icon name="warning" size={12} /> {t('aiWorkflow.error.backend', { message: step.content })}
-        <div className="ai-error-hint">{t('aiWorkflow.error.hint')}</div>
+        {/* An error of private AI says itself what happened and what to do next. */}
+        <Icon name="warning" size={12} /> {isPrivateAiError(step.content) ? step.content : t('aiWorkflow.error.backend', { message: step.content })}
+        {!isPrivateAiError(step.content) && <div className="ai-error-hint">{t('aiWorkflow.error.hint')}</div>}
       </div>;
 
     case 'propose_changes':

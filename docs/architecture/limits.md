@@ -334,9 +334,15 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 
   The steps that were found to have one were changed. Tools also read configuration and model files in their own languages, which nobody looks for.
 - A provider, model and key of one's own are desktop settings. The hosted editor does not show them and its server always uses the hosted
-  model, whatever a workflow or a request names.
-- The "i" in the assistant's field, whose text says that messages go to third-party AI providers, goes by the settings this page has read. When a
+  assistant, whatever a workflow or a request names. A request can choose only between the models of private AI.
+- The "i" in the assistant's field, whose text says where messages go, goes by the settings this page has read. When a
   key of one's own is taken away in another window, the "i" appears here only after a reload. A key of blanks counts as one there.
+- Whether private AI answers, the page knows from the website's answer about the credits, which it asks for every five minutes. Until the first answer, and when a
+  team has just changed its plan, the "i" can still speak of the free services. The other way round nothing goes wrong: a request that names a
+  private model is refused once the plan has ended.
+- A message that leaves before that first answer names no model. The editor asks for the account again when the answer is there, and keeps the chat for
+  private AI when it was private. When the page is closed before it learns that, the chat is not kept so, and goes to the free services after the plan has ended.
+- The desktop app does not know which team the person works in. The website then takes the one with the highest plan of all their teams, and that one pays.
 - The text of that "i" shows under the pointer or the keyboard's focus. On a touch screen a tap opens the privacy page at once.
 - A listed host that hands a file to another host is refused with it. Figshare does, because its files lie on Amazon S3.
 - A model that is newer than the installed litellm has no price and no capability flags there. For a custom or LiteLLM-proxy endpoint a bare name that is not in its

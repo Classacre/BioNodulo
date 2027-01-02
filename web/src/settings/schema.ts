@@ -72,6 +72,8 @@ export const STORED_SETTINGS = [
   { key: 'bionodulo.llm.maxTokens', type: 'number', default: 4096 },
   { key: 'bionodulo.ai.allowCodeTools', type: 'boolean', default: false },
   // Without a row in the panel: toggled from commands, menus or dialogs.
+  // The id of the private model chosen in the assistant; empty: the first one the website lists.
+  { key: 'bionodulo.ai.assistantModel', type: 'string', default: '' },
   { key: 'bionodulo.showMinimap', type: 'boolean', default: true },
   { key: 'bionodulo.linksHidden', type: 'boolean', default: false },
   { key: 'bionodulo.collab.enabled', type: 'boolean', default: false },

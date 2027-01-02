@@ -1,5 +1,5 @@
-// The signed-in team's plan and remaining credits, shown in the Cloud badge and
-// read by the Compute panel for its caps. Polled in the hosted editor
+// The signed-in team's plan, remaining credits and assistant, shown in the Cloud
+// badge and the assistant, and read by the Compute panel for its caps. Polled in the hosted editor
 // (same-origin cookie) and in a local app signed in to a cloud account
 // (cross-origin bearer).
 
@@ -33,6 +33,7 @@ export function useCloudCredits({ eligible, teamId, accountId = null }: {
         store.set(cloudAccountAtom, {
           plan: credits.plan || null,
           credits: { remaining: credits.remaining, total: credits.monthlyCredits },
+          assistant: credits.assistant,
         });
       }
     };

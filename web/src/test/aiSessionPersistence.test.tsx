@@ -6,6 +6,8 @@ import { streamAIChat, type AIChatStep } from '../api/aiChat';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { toast } from '../state/notifications';
 import type { Workflow } from '../types';
+// Compiled here, once: that belongs to no case's time (as in AIWorkflowModal.test.tsx).
+import '../components/modals/AIWorkflowModal';
 
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => undefined }));
 vi.mock('../api/client', () => {

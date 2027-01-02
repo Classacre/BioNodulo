@@ -14,7 +14,7 @@ import { runFeedback, runToastId } from '../features/runFeedback/runFeedback';
 import { createCloudRunPoller, RATE_LIMITED_WAIT_MS } from '../features/runs/pollCloudRun';
 import { isOwnRunId, ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import i18n from '../i18n';
-import { authUserAtom, cloudAccountAtom, type CloudConfig } from '../state/appAtoms';
+import { authUserAtom, cloudAccountAtom, cloudAskAgainAtom, type CloudConfig } from '../state/appAtoms';
 import { cloudNodeOutputsAtom } from '../state/cloudPreview';
 import { flushLogs, logsAtom, setLogs } from '../state/logs';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
@@ -594,6 +594,19 @@ describe('cloud credits', () => {
 
     view.rerender({ eligible: false, teamId: null });
     expect(store.get(cloudAccountAtom)).toBeNull();
+    view.unmount();
+  });
+
+  it('keeps who answers the assistant, and asks again at once when told to', async () => {
+    const assistant = { private: true, models: [] };
+    mocks.getCloudCredits.mockResolvedValue({ remaining: 40, monthlyCredits: 100, usedCredits: 60, plan: 'team', assistant });
+    const view = renderHook(() => useCloudCredits({ eligible: true, teamId: 'team-a' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(store.get(cloudAccountAtom)?.assistant).toEqual(assistant);
+
+    mocks.getCloudCredits.mockResolvedValue({ remaining: 40, monthlyCredits: 100, usedCredits: 60, plan: 'free', assistant: { private: false, models: [] } });
+    await act(async () => { store.set(cloudAskAgainAtom, times => times + 1); await vi.advanceTimersByTimeAsync(0); });
+    expect(store.get(cloudAccountAtom)?.assistant?.private).toBe(false);
     view.unmount();
   });
 

@@ -12,6 +12,9 @@ who starts a run. What it reads of passwords is in [passwords and masking](secre
 | `web/src/components/modals/AssistantRunProposal.tsx` | The card of a proposed run |
 | `web/src/components/modals/AssistantWork.tsx` | The line under an answer, and what is folded behind it |
 | `web/src/components/modals/AssistantDataNote.tsx` | The "i" in the message field: where a message goes |
+| `web/src/components/modals/hostedAssistant.ts` | Who answers the next message, as far as the page knows |
+| `web/src/components/modals/AssistantModelButton.tsx` | The choice between the models of private AI |
+| `web/src/doi/paperCost.ts` | The question before a paper link is analysed with credits |
 
 ## What the chat shows
 
@@ -88,13 +91,31 @@ workflow can see them. They are listed under [limits](limits.md#the-assistant).
 ## Where it sends and fetches
 
 **To a model.** The hosted assistant goes through the website's proxy (`BIONODULO_CLOUD_API_URL`)
-with the person's sign-in, and from there to third-party AI providers on free tiers. An "i" at the end of the input field says so, under the pointer or the
+with the person's sign-in. The website decides by the plan of the team who answers: on the free plan third-party AI providers on free tiers,
+on a paid plan private AI, models of several makers that run where nothing is stored, paid with its credits. An "i" at the end of the input field
+says which of the two it is, under the pointer or the
 keyboard's focus and as its description for screen readers, and opens the privacy page's part about the AI services. It is there
 while the hosted model answers, or while the page cannot tell (`web/src/components/modals/AssistantDataNote.tsx`). A key of the person's own goes straight to the provider they chose,
 and always wins. The model library (litellm) makes no request of its own: it would fetch its
 price list and header list from `raw.githubusercontent.com`, so the app sets
 `LITELLM_LOCAL_MODEL_COST_MAP` and `LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS` before the first import
 and reads the copies that came with the installed version.
+
+**Private AI.** The editor knows it from the field `assistant` of the website's answer about the credits, and names no model itself: the button beside
+the message field lists what stands there, in that order, and the first one is taken until the person chooses. A request then names the chosen model (`assistant_model`), and the team where the page knows it (`team_id`);
+the engine passes them on only when the hosted assistant answers. A named private model is never replaced by a free service: when the plan has
+ended, the website refuses the request. The engine asks for one at an address of its own (`PRIVATE_PROXY_PATH` in `hosted.py`), which a website from
+before private AI does not know, so that one sends nothing on either. A chat that private AI answered stays for private AI only (`privateModel` of a saved
+session), because its questions and answers go along with every next message: without private AI the person starts a new chat.
+
+The website words its errors for the person and begins each with `Private AI: `. The engine and the editor show such a
+text as it is, and the editor then asks for the account again, so that the button and the "i" say what holds now.
+
+**A paper link.** `/build?doi=` in the hosted editor has the website analyse the paper, which costs a team with private AI credits. So
+the editor asks before it starts, unless the website holds the team's result for that paper. It also asks when it cannot learn who would read the paper.
+Without an account it is free, and the link works without one. A PDF is sent later than that question: where no cost stood beside its button, the
+editor asks once more who reads it, because somebody may have signed in or bought a plan meanwhile.
+What the person gave to private AI is sent with `X-Private-AI: required`: the website then refuses it when private AI would not be the one to read it.
 
 **To the literature.** `search_literature`, `get_paper` and `citation_lookup` send the search text
 to OpenAlex, NCBI, arXiv, Europe PMC and ClinicalTrials.gov.
