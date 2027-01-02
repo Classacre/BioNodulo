@@ -101,7 +101,7 @@ def _canvas_constants() -> dict[str, float]:
     return constants
 
 
-# Every geometry constant the canvas and the script share. A constant added to or
+# Every geometry constant the canvas and bionodulo/workflow/node_size.py share. A constant added to or
 # dropped from either side has to be added or dropped here and on the other side.
 _SHARED_GEOMETRY = {
     "ALWAYS_SHOWN_PARAMS",
@@ -112,9 +112,9 @@ _SHARED_GEOMETRY = {
 }
 
 
-def test_relayout_script_uses_the_canvas_geometry() -> None:
-    """The script estimates node sizes with the editor's constants, under the same names."""
-    import scripts.relayout_templates as script
+def test_the_node_sizes_use_the_canvas_geometry() -> None:
+    """Node sizes are estimated with the editor's constants, under the same names."""
+    import bionodulo.workflow.node_size as script
 
     canvas = _canvas_constants()
     scripted = {name for name, value in vars(script).items()
@@ -164,7 +164,8 @@ def test_relayout_estimate_reads_the_width_a_node_was_given() -> None:
 
 def test_relayout_estimate_gives_a_line_to_each_of_several_values() -> None:
     """A list stands one value on each line of its field; one text takes one line."""
-    from scripts.relayout_templates import NODE_TEXT_LINE_H, estimate_node_height
+    from bionodulo.workflow.node_size import NODE_TEXT_LINE_H
+    from scripts.relayout_templates import estimate_node_height
 
     def height(names: object) -> int:
         return estimate_node_height({"id": "a", "type": "aldex2", "position": [0, 0], "params": {"group_names": names}})

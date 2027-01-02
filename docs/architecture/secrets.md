@@ -206,7 +206,7 @@ that show a workflow (`get_workflow`, `open_bionodulo`) and those that show a ru
 
 ## A mask that comes back
 
-A `***` that a model writes back is no value. `add_node`, `update_node` and the two MCP
+A `***` that a model writes back is no value. `add_node`, `add_steps`, `update_node` and the two MCP
 servers put the stored value back where the mask came from (`restore_masked`), also for a
 member of a JSON text, and for an entry of a list that has an id or name of its own.
 

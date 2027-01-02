@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import codecs
 import copy
+import difflib
 import errno
 import functools
 import importlib.util
@@ -17,12 +18,14 @@ import shutil
 import sys
 import tempfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from itertools import groupby
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
 
+from bionodulo.ai.node_search import Found, search_of
+from bionodulo.ai.placing import Box, place
 from bionodulo.ai.research_tools import RESEARCH_TOOLS
 from bionodulo.ai.skills import SKILL_TOOLS, plain_name_refusal
 from bionodulo.ai.tool_types import REPO_ROOT, ToolDefinition, ToolParameter
@@ -56,7 +59,10 @@ from bionodulo.core.paths import (
 from bionodulo.execution.events import SCOPE_OUTER
 from bionodulo.execution.known_credentials import application_credentials
 from bionodulo.execution.run_store import RUN_EVENT_RETENTION
-from bionodulo.workflow.graph import WorkflowGraph
+from bionodulo.workflow.graph import WorkflowGraph, broken_link_text, cycle_path, edge_ref
+from bionodulo.workflow.link_types import input_types_of, output_types, types_disagree
+from bionodulo.workflow.node_size import estimate_node_height, is_inline_file, node_meta
+from bionodulo.workflow.ui_nodes import is_parameter_spec
 from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
 
 logger = logging.getLogger(__name__)
@@ -159,6 +165,8 @@ def tools_to_openai_schema(tools: list[ToolDefinition]) -> list[dict[str, Any]]:
         for param in tool.parameters:
             schema = _json_schema_type(param.type)
             schema["description"] = param.description
+            if param.items is not None:
+                schema["items"] = param.items
             if param.default is not None:
                 schema["default"] = param.default
             properties[param.name] = schema
@@ -370,6 +378,10 @@ def tool_result_for_model(name: str, result: dict[str, Any], ctx: ToolContext) -
     """
     if name in TOOL_RESULTS_READ_AS_IS:
         return result
+    added = result.get("result")
+    if name == "add_steps" and isinstance(added, dict):
+        # The model wrote these steps itself, and the whole draft would leave no room for their ids.
+        result = {**result, "result": {key: value for key, value in added.items() if key != "workflow"}}
     _learn_workflow_secrets(ctx)
     known = ctx.known_values()
     answer = _with_masked_log(result, known)
@@ -592,63 +604,126 @@ def _category_key(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", value.lower())
 
 
-def _list_available_nodes(ctx: ToolContext, category: str | None = None, query: str | None = None,
-                          max_results: int = 12, offset: int = 0, **kwargs: Any) -> dict[str, Any]:
-    nodes: list[dict[str, Any]] = []
-    info = _object_info(ctx)
+#: How many characters an answer may take; the model reads 8,000, with the status around it.
+_SEARCH_BUDGET = 7800
+#: How many searches one call may hold, so that each has room for what it finds.
+_SEARCHES_AT_ONCE = 8
+#: An answer to several searches shows this much of a step: of its description, and of its inputs and outputs.
+_SHORT_DESCRIPTION, _SHORT_PORTS = 100, 10
+#: How much of a search is read, how much of it the answer repeats, and how many words a step is said to lack.
+_SEARCH_LENGTH, _SEARCH_SHOWN, _LACKS_SHOWN = 200, 80, 5
+
+
+def _list_available_nodes(ctx: ToolContext, category: str | None = None, query: str | list[str] | None = None,
+                          queries: list[str] | str | None = None, max_results: int = 12, offset: int = 0,
+                          **kwargs: Any) -> dict[str, Any]:
+    """The node types a search finds, or those of several searches, each with its own page."""
+    info: dict[str, Any] = _object_info(ctx) or {}
     category_query = _category_key(category) if isinstance(category, str) and category.strip() else None
-    search_query = query.strip().lower() if isinstance(query, str) and query.strip() else None
-    categories: set[str] = set()
-    for node_id, meta in (info or {}).items():
-        meta = meta or {}
-        node_category = str(meta.get("category", "Unknown"))
-        categories.add(node_category)
-        if category_query and category_query not in _category_key(node_category):
-            continue
-        searchable = " ".join(str(item) for item in [node_id, meta.get("display_name", ""),
-                              meta.get("description", ""), node_category,
-                              *(meta.get("search_aliases") or []), *(meta.get("citation_dois") or [])]).lower()
-        if search_query and search_query not in searchable:
-            continue
-        nodes.append(
-            {
-                "id": node_id,
-                "display_name": meta.get("display_name", node_id),
-                "category": node_category,
-                "description": str(meta.get("description", ""))[:160],
-                "inputs": _node_slot_names(meta, "input"),
-                "outputs": _node_slot_names(meta, "output"),
-                "return_types": meta.get("output") or meta.get("return_types") or [],
-                "requires_tools": bool(meta.get("requires_external_tools", False)),
-                "required_executables": meta.get("required_executables") or [],
-                "hidden": bool(meta.get("hidden", False)),
-                "visual_only": bool(meta.get("visual_only", False)),
-            }
-        )
-    if search_query:
-        nodes.sort(key=lambda node: (0 if node["id"].lower() == search_query else
-                                     1 if str(node["display_name"]).lower() == search_query else 2,
-                                     node["id"]))
-    total = len(nodes)
-    page_size = max(1, min(int(max_results or 12), 30))
+    category_of = {node_id: str((meta or {}).get("category", "Unknown")) for node_id, meta in info.items()}
+    among = [node_id for node_id, name in category_of.items()
+             if not category_query or category_query in _category_key(name)]
+    size = max(1, min(int(max_results or 12), 30))
     start = max(0, int(offset or 0))
-    page = nodes[start:start + page_size]
-    # The assistant's tool-result budget is 8k characters. Keep this response
-    # valid JSON with explicit pagination rather than truncating mid-object.
-    while len(page) > 1 and len(json.dumps(page, ensure_ascii=False)) > 7000:
-        page.pop()
-    result: dict[str, Any] = {"nodes": page, "count": len(page),
-                              "total": total, "offset": start, "has_more": start + len(page) < total}
-    if category_query and not any(category_query in _category_key(value) for value in categories):
+
+    several = bool(queries) or isinstance(query, list)
+    asked = [text.strip()[:_SEARCH_LENGTH] for given in (query, queries) for text in (given if isinstance(given, list) else [given])
+             if isinstance(text, str) and text.strip()]
+    result: dict[str, Any]
+    if several and asked:
+        pages = [_search_page(info, among, text, start, size, short=True) for text in asked[:_SEARCHES_AT_ONCE]]
+        pages = [{"query": text[:_SEARCH_SHOWN], **page} for text, page in zip(asked, pages)]
+        result = {"searches": pages}
+        if len(asked) > len(pages):
+            result["not_searched"] = [text[:_SEARCH_SHOWN] for text in asked[len(pages):][:_SEARCHES_AT_ONCE]]
+        _fit_pages(result, pages)
+    else:
+        result = _search_page(info, among, asked[0] if asked else None, start, size)
+        _fit_pages(result, [result])
+    if category_query and not among:
         result["category_hint"] = "No matching category. Use query to search IDs, names, aliases, descriptions, or DOIs."
-        result["categories"] = sorted(categories)[:80]
+        result["categories"] = sorted(set(category_of.values()))[:80]
     return result
+
+
+def _search_page(
+    info: dict[str, Any], among: list[str], query: str | None, start: int, size: int, *, short: bool = False,
+) -> dict[str, Any]:
+    """One page of what a search finds among these node types, the best first; of all of them without a query."""
+    if query is None:
+        found = Found(among, {})
+    else:
+        found = search_of(info).find(query, None if len(among) == len(info) else frozenset(among))
+    page: list[dict[str, Any]] = []
+    for node_id in found.ids[start:start + size]:
+        entry = _catalogue_entry(node_id, info[node_id] or {}, short=short)
+        if node_id in found.lacking:
+            entry["lacks"] = found.lacking[node_id][:_LACKS_SHOWN]
+        page.append(entry)
+    result: dict[str, Any] = {"nodes": page, "count": len(page), "total": len(found.ids), "offset": start,
+                              "has_more": start + len(page) < len(found.ids)}
+    if found.ids and found.ids[0] in found.lacking:
+        result["note"] = "No step has all of these words. These have the most of them; lacks names the missing ones."
+    return result
+
+
+def _catalogue_entry(node_id: str, meta: dict[str, Any], *, short: bool = False) -> dict[str, Any]:
+    """What a search says of a step; ``short`` leaves room for the steps of other searches."""
+    shown = _SHORT_PORTS if short else None
+    inputs, outputs = _node_slot_names(meta, "input"), _node_slot_names(meta, "output")
+    entry: dict[str, Any] = {
+        "id": node_id,
+        "display_name": meta.get("display_name", node_id),
+        "category": str(meta.get("category", "Unknown")),
+        "description": str(meta.get("description", ""))[:_SHORT_DESCRIPTION if short else 160],
+        "inputs": inputs[:shown],
+        "outputs": outputs[:shown],
+        "return_types": (meta.get("output") or meta.get("return_types") or [])[:shown],
+    }
+    for side, names in (("inputs", inputs), ("outputs", outputs)):
+        if len(names) > len(entry[side]):
+            entry[f"more_{side}"] = len(names) - len(entry[side])
+    if not short:
+        entry["requires_tools"] = bool(meta.get("requires_external_tools", False))
+        entry["required_executables"] = meta.get("required_executables") or []
+    for flag in ("hidden", "visual_only"):
+        if meta.get(flag) or not short:
+            entry[flag] = bool(meta.get(flag, False))
+    if meta.get("deprecated"):
+        entry["deprecated"] = True
+    return entry
+
+
+def _fit_pages(result: dict[str, Any], pages: list[dict[str, Any]]) -> None:
+    """Shorten the pages of an answer until the model reads it whole, the longest first; each keeps its best step.
+
+    The answer stays JSON that says what it leaves out, where a cut by length would end inside a step.
+    """
+    sizes = [[len(json.dumps(entry)) + 2 for entry in page["nodes"]] for page in pages]
+    over = len(json.dumps(result)) - _SEARCH_BUDGET
+    while over > 0:
+        longest = max((size for size in sizes if len(size) > 1), key=sum, default=None)
+        if longest is None:
+            break
+        over -= longest.pop()
+    for page, size in zip(pages, sizes):
+        del page["nodes"][len(size):]
+        page["count"] = len(size)
+        page["has_more"] = page["offset"] + len(size) < page["total"]
+
+
+def _unknown_type(ctx: ToolContext, node_type: str) -> str:
+    """That the catalogue has no such node type, and which it has that are called or described like it."""
+    info = _object_info(ctx) or {}
+    close = difflib.get_close_matches(node_type.lower(), info, n=3, cutoff=0.75)
+    likest = list(dict.fromkeys([*search_of(info).find(node_type).ids[:5], *close])) if info else []
+    return f"Node type '{node_type}' not found" + (f". Close to it: {', '.join(likest)}" if likest else "")
 
 
 def _get_node_info(ctx: ToolContext, node_type: str, **kwargs: Any) -> dict[str, Any]:
     meta = _object_info(ctx, node_type)
     if not meta:
-        return {"error": f"Node type '{node_type}' not found"}
+        return {"error": _unknown_type(ctx, node_type)}
     return {
         "id": node_type,
         "display_name": meta.get("display_name", node_type),
@@ -769,9 +844,22 @@ def _add_node(
     **kwargs: Any,
 ) -> dict[str, Any]:
     wf = _normalize_workflow(ctx.workflow, ctx.workflow_id)
+    answer = _put_node(ctx, wf, node_type, params, position)
+    if answer.get("error"):
+        return answer
+    ctx.workflow = wf
+    # The draft comes last: where it is long, the model still reads the id of the new node.
+    return {**answer, "workflow": wf}
+
+
+def _put_node(
+    ctx: ToolContext, wf: dict[str, Any], node_type: str, params: dict[str, Any] | None = None,
+    position: list[float] | None = None,
+) -> dict[str, Any]:
+    """Add a node to ``wf`` and answer with it as ``added_node``, or with the ``error`` for which it was not added."""
     meta = _object_info(ctx, node_type)
     if not meta:
-        return {"error": f"Node type '{node_type}' not found"}
+        return {"error": _unknown_type(ctx, node_type)}
     nodes = wf["nodes"]
     pos = position or [200 + len(nodes) * 30, 200 + len(nodes) * 20]
     node_params = _node_defaults(meta)
@@ -792,8 +880,29 @@ def _add_node(
         },
     }
     nodes.append(new_node)
-    ctx.workflow = wf
-    return {**_unset_warning(unset, f"node '{new_node['id']}'"), "workflow": wf, "added_node": new_node}
+    return {**_unset_warning(unset, f"node '{new_node['id']}'"), "added_node": new_node}
+
+
+def _slot_specs(meta: dict[str, Any], *sections: str) -> dict[str, Any]:
+    declared = meta.get("input") or meta.get("input_types") or {}
+    return {str(name): spec for section in sections for name, spec in (declared.get(section) or {}).items()}
+
+
+#: How many names a mistake lists; get_node_info has them all.
+_NAMES_SHOWN = 12
+
+
+def _closest(wanted: str, names: list[str], shown: Mapping[str, str] | None = None) -> str:
+    """The names that could have been meant, as a mistake lists them; ``shown`` says how each is written."""
+    listed = names
+    if len(names) > _NAMES_SHOWN:
+        def likeness(name: str) -> float:
+            return difflib.SequenceMatcher(None, wanted.lower(), name.lower()).ratio()
+
+        listed = sorted(names, key=likeness, reverse=True)[:_NAMES_SHOWN]
+    more = len(names) - len(listed)
+    text = ", ".join((shown or {}).get(name, name) for name in listed) or "none"
+    return text + (f" and {more} more (get_node_info lists them)" if more else "")
 
 
 def _update_node(
@@ -914,21 +1023,20 @@ def _gathering_inputs(ctx: ToolContext, workflow: dict[str, Any], node_id: str) 
 
 def _add_edge(ctx: ToolContext, from_node: str, from_output: str, to_node: str, to_input: str, **kwargs: Any) -> dict[str, Any]:
     wf = _normalize_workflow(ctx.workflow, ctx.workflow_id)
-    source = _find_node(wf, from_node)
-    target = _find_node(wf, to_node)
-    if not source:
-        return {"error": f"Source node '{from_node}' not found"}
-    if not target:
-        return {"error": f"Target node '{to_node}' not found"}
+    answer = _put_edge(ctx, wf, from_node, from_output, to_node, to_input)
+    if answer.get("error"):
+        return answer
+    ctx.workflow = wf
+    return {**answer, "workflow": wf}
 
-    source_meta = _object_info(ctx, source.get("type"))
-    target_meta = _object_info(ctx, target.get("type"))
-    source_outputs = _node_slot_names(source_meta, "output")
-    target_inputs = _node_slot_names(target_meta, "input")
-    if source_outputs and from_output not in source_outputs:
-        return {"error": f"Output '{from_output}' is not valid for node '{from_node}'. Valid outputs: {source_outputs}"}
-    if target_inputs and to_input not in target_inputs:
-        return {"error": f"Input '{to_input}' is not valid for node '{to_node}'. Valid inputs: {target_inputs}"}
+
+def _put_edge(
+    ctx: ToolContext, wf: dict[str, Any], from_node: str, from_output: str | None, to_node: str, to_input: str | None,
+) -> dict[str, Any]:
+    """Add a link to ``wf`` and answer with it as ``added_edge``, or with the ``error`` for which it was not added."""
+    problems = [_end_problem(ctx, wf, from_node, from_output, "output"), _end_problem(ctx, wf, to_node, to_input, "input")]
+    if any(problems):
+        return {"error": ". ".join(problem for problem in problems if problem)}
 
     into_input = [
         edge.get("from", {}) for edge in wf["edges"]
@@ -945,8 +1053,274 @@ def _add_edge(ctx: ToolContext, from_node: str, from_output: str, to_node: str, 
         "to": {"node": to_node, "input": to_input},
     }
     wf["edges"].append(new_edge)
+    return {"added_edge": new_edge}
+
+
+def _end_problem(ctx: ToolContext, wf: dict[str, Any], node_id: str, port: str | None, side: str) -> str | None:
+    """What is wrong with one end of a link, its ``output`` or its ``input``, and what would be right."""
+    node = _find_node(wf, node_id)
+    if not node:
+        known = [str(other.get("id")) for other in wf["nodes"]]
+        return (f"{'Source' if side == 'output' else 'Target'} node '{node_id}' not found"
+                + (f". The nodes are: {_closest(node_id, known)}" if known else ""))
+    meta = _object_info(ctx, str(node.get("type") or "")) or {}
+    names = _node_slot_names(meta, side)
+    # A type the catalogue does not know says nothing of its ports; a step it knows can have none on this side.
+    if port and (not meta or port in names):
+        return None
+    if side == "output":
+        types = dict(zip(names, meta.get("output") or meta.get("return_types") or []))
+    else:
+        specs = _slot_specs(meta, "required", "optional")
+        types = {name: spec.get("type") if isinstance(spec, dict) else spec[0] if isinstance(spec, (list, tuple)) and spec else spec
+                 for name, spec in specs.items()}
+        # A link brings data: where the node has inputs for data, its settings are not what was meant.
+        names = [name for name in names if not is_parameter_spec(specs.get(name))] or names
+    wrong = (f"{side.capitalize()} '{port}' is not valid for node '{node_id}'" if port
+             else f"The link does not say which {side} of node '{node_id}' it joins")
+    shown = {name: f"{name} ({types[name]})" for name in names if isinstance(types.get(name), str)}
+    return f"{wrong}. Valid {side}s: {_closest(port or '', names, shown)}"
+
+
+#: What one call of add_steps may hold, so that its answer, with the id of each step, fits what the model reads.
+_STEPS_AT_ONCE, _LINKS_AT_ONCE = 40, 120
+_STEP_NAME_LENGTH = 40
+#: How many characters a list of mistakes may take, and one of them.
+_MISTAKES_BUDGET, _MISTAKE_LENGTH = 6500, 1000
+_STEP_FIELDS = ("name", "type", "params")
+
+
+def _add_steps(
+    ctx: ToolContext, steps: list[dict[str, Any]], links: list[dict[str, Any]] | None = None, **kwargs: Any,
+) -> dict[str, Any]:
+    """Add several nodes, and links between them and to the nodes that are there: all of it, or nothing.
+
+    The model names the new nodes itself. Until everything is checked they carry these names as their ids, so each
+    mistake, whichever check finds it, speaks of a node as the model does.
+    """
+    new_steps, new_links = _given_list(steps), _given_list(links)
+    if new_steps is None or new_links is None or not (new_steps or new_links):
+        return {"error": "Give the steps as a list of objects with name, type and params, and the links as a list of "
+                         "objects with from_node, from_output, to_node and to_input."}
+    if len(new_steps) > _STEPS_AT_ONCE or len(new_links) > _LINKS_AT_ONCE:
+        return {"error": f"One call takes {_STEPS_AT_ONCE} steps and {_LINKS_AT_ONCE} links at most, and this one has "
+                         f"{len(new_steps)} and {len(new_links)}. Nothing was added. Send the first part now and the "
+                         "rest in a second call, whose links may use the ids that the first one answers with."}
+    wf = _normalize_workflow(ctx.workflow, ctx.workflow_id)
+    there = list(wf["nodes"])
+    drafts, mistakes = _draft_steps(ctx, wf, new_steps)
+    edges, wrong_links = _draft_links(ctx, wf, new_links, {name for name, draft in drafts.items() if draft is None})
+    mistakes += wrong_links
+    if mistakes:
+        shown = _that_fit([mistake[:_MISTAKE_LENGTH] for mistake in mistakes], _MISTAKES_BUDGET)
+        return {
+            "error": f"Nothing was added, because of {len(mistakes)} mistake{'s' if len(mistakes) > 1 else ''}. "
+                     "Correct what mistakes lists and send the whole call again.",
+            "mistakes": shown,
+            **({"more_mistakes": len(mistakes) - len(shown)} if len(shown) < len(mistakes) else {}),
+        }
+
+    added = {name: draft["added_node"] for name, draft in drafts.items() if draft is not None}
+    place_steps(ctx, added, edges, there, wf["edges"])
+    ids = {name: _new_id(node["type"]) for name, node in added.items()}
+    for name, node in added.items():
+        node["id"] = ids[name]
+    for edge in edges:
+        for end in (edge["from"], edge["to"]):
+            end["node"] = ids.get(end["node"], end["node"])
     ctx.workflow = wf
-    return {"workflow": wf, "added_edge": new_edge}
+    warnings = [draft["warning"] for draft in drafts.values() if draft and draft.get("warning")]
+    return {
+        **({"warning": " ".join(warnings)} if warnings else {}),
+        "added_steps": [{"name": name, "id": node_id} for name, node_id in ids.items()],
+        "added_links": len(edges),
+        "workflow": wf,
+    }
+
+
+def _given_list(value: Any) -> list[Any] | None:
+    """A list a model gave, also one it wrote as text; None for anything else."""
+    if isinstance(value, str) and value.strip():
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    return [] if value is None or value == "" else value if isinstance(value, list) else None
+
+
+def _that_fit(texts: list[str], budget: int) -> list[str]:
+    shown: list[str] = []
+    for text in texts:
+        budget -= len(json.dumps(text)) + 2
+        if budget < 0:
+            break
+        shown.append(text)
+    return shown
+
+
+def _unknown_settings(ctx: ToolContext, node_type: str, params: dict[str, Any]) -> str | None:
+    """Which of ``params`` a node type does not have, and those it has; None when it has them all.
+
+    The run would hand the step such a value under a name it does not read.
+    """
+    meta = _object_info(ctx, node_type) or {}
+    known = _slot_specs(meta, "required", "optional", "hidden")
+    unknown = [name for name in params if name not in known]
+    if not known or not unknown:
+        return None
+    settings = [name for name, spec in _slot_specs(meta, "required", "optional").items()
+                if is_parameter_spec(spec) or is_inline_file(spec)]
+    return (f"'{node_type}' has no setting {' or '.join(map(repr, unknown))}. "
+            f"Valid settings: {_closest(unknown[0], settings or list(known))}")
+
+
+def _draft_steps(
+    ctx: ToolContext, wf: dict[str, Any], steps: list[Any],
+) -> tuple[dict[str, dict[str, Any] | None], list[str]]:
+    """Add these steps to ``wf`` under the names the model gave them: what _put_node answers by name, and the mistakes.
+
+    None stands for a step that could not be added at all, so that its links are not counted as mistakes as well.
+    """
+    there = {str(node.get("id")) for node in wf["nodes"]}
+    drafts: dict[str, dict[str, Any] | None] = {}
+    mistakes: list[str] = []
+    for number, step in enumerate(steps, 1):
+        if not isinstance(step, dict):
+            mistakes.append(f"Step {number} is not an object with name, type and params")
+            continue
+        name = str(step.get("name") or "").strip()
+        params = step.get("params")
+        # add_node calls the type node_type.
+        node_type = str(step.get("type") or step.get("node_type") or "")
+        wrong: list[str] = []
+        if not name:
+            wrong.append("It has no name, by which links could mean it")
+        elif len(name) > _STEP_NAME_LENGTH:
+            wrong.append(f"Its name is longer than {_STEP_NAME_LENGTH} characters")
+        elif name in there:
+            wrong.append("The workflow has a node with this id already: give the new step another name")
+        elif name in drafts:
+            wrong.append("Another step of this call has the same name")
+        if other := [str(field) for field in step if field not in (*_STEP_FIELDS, "node_type")]:
+            wrong.append(f"A step has no field {' or '.join(map(repr, other))}: it has name, type and params, and is "
+                         "placed for you")
+        if params is not None and not isinstance(params, dict):
+            wrong.append("Its params are not an object of setting names and values")
+            params = None
+        if unknown := _unknown_settings(ctx, node_type, params or {}):
+            wrong.append(unknown)
+        answer = _put_node(ctx, wf, node_type, params)
+        if answer.get("error"):
+            wrong.append(answer["error"])
+        node = answer.get("added_node")
+        if name and name not in there and name not in drafts:
+            drafts[name] = answer if node else None
+            if node:
+                if answer.get("warning"):
+                    answer["warning"] = answer["warning"].replace(node["id"], name)
+                node["id"] = name
+        elif node:
+            wf["nodes"].pop()  # No link can mean it.
+        if wrong:
+            mistakes.append(f"Step {number}{f' ({name[:_STEP_NAME_LENGTH]})' if name else ''}: {'. '.join(wrong)}")
+    return drafts, mistakes
+
+
+def _draft_links(
+    ctx: ToolContext, wf: dict[str, Any], links: list[Any], missing: set[str],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Add these links to ``wf``: the edges, and the mistakes. ``missing`` are the steps whose own mistake is told."""
+    mistakes: dict[int, str] = {}
+    edges: dict[int, dict[str, Any]] = {}
+    for number, link in enumerate(links, 1):
+        ref = edge_ref(link)
+        if ref is None:
+            mistakes[number] = broken_link_text(number, link)
+            continue
+        if ref.source in missing or ref.target in missing:
+            problem = None
+            if ref.source not in missing:
+                problem = _end_problem(ctx, wf, ref.source, ref.source_port, "output")
+            elif ref.target not in missing:
+                problem = _end_problem(ctx, wf, ref.target, ref.target_port, "input")
+        else:
+            answer = _put_edge(ctx, wf, ref.source, ref.source_port, ref.target, ref.target_port)
+            problem = answer.get("error")
+            if not problem:
+                edges[number] = answer["added_edge"]
+        if problem:
+            mistakes[number] = f"Link {number}: {problem}"
+
+    graph = WorkflowGraph.read(wf, ctx.registry)
+    for number, edge in edges.items():
+        if problem := _types_problem(graph, edge):
+            mistakes[number] = f"Link {number}: {problem}"
+    told = [mistakes[number] for number in sorted(mistakes)]
+    if graph.cycle_nodes:
+        feedback = {id(link) for link in graph.feedback_links}
+        circle = cycle_path(graph.nodes, [link.ref for link in graph.links if id(link) not in feedback])
+        around = [*circle, *circle[:1]]
+        # One that was on the canvas before is no mistake of this call: validate_workflow tells it.
+        if {(edge["from"]["node"], edge["to"]["node"]) for edge in edges.values()} & set(zip(around, around[1:])):
+            told.append(f"The links make a circle, which cannot run: {' -> '.join(around)}. Leave one out")
+    return list(edges.values()), told
+
+
+def _types_problem(graph: WorkflowGraph, edge: dict[str, Any]) -> str | None:
+    """Why the data of a link is for certain not what its input takes, and what would fit; None where it may be."""
+    source, output = edge["from"]["node"], edge["from"]["output"]
+    target, port = edge["to"]["node"], edge["to"]["input"]
+    brings, takes = output_types(graph, source, output), input_types_of(graph, target, port)
+    if not types_disagree(brings, takes):
+        return None
+    made = {name: types for name in getattr(graph.node_class(source), "RETURN_NAMES", ()) or ()
+            if (types := output_types(graph, source, name))}
+    read = {name: types for section in ("required", "optional")
+            for name, spec in ((graph.input_types(target) or {}).get(section) or {}).items()
+            if not is_parameter_spec(spec) and (types := input_types_of(graph, target, name))}
+    others = [(f"output '{name}' of '{source}'", types, takes) for name, types in made.items()]
+    others += [(f"input '{name}' of '{target}'", brings, types) for name, types in read.items()]
+    same = [end for end, sent, asked in others if _bare_types(sent) & _bare_types(asked)]
+    fitting = same or [end for end, sent, asked in others if not types_disagree(sent, asked)]
+    wanted = " or ".join(sorted(takes))
+    return (f"Output '{output}' of '{source}' brings {' or '.join(sorted(brings))}, but input '{port}' of '{target}' "
+            f"takes {wanted}. " + (f"{'This fits' if same else 'This may fit'}: {', '.join(fitting[:6])}" if fitting else
+                                   f"No other output or input fits: link a step that makes {wanted}"))
+
+
+def _bare_types(types: frozenset[str]) -> set[str]:
+    return {name.removesuffix("_LIST") for name in types}
+
+
+def place_steps(
+    ctx: ToolContext, added: dict[str, dict[str, Any]], edges: list[dict[str, Any]], there: list[dict[str, Any]],
+    all_edges: list[dict[str, Any]],
+) -> None:
+    """Give the new nodes their place on the canvas, among the nodes that are there."""
+    linked: dict[str, set[str]] = {}
+    for edge in all_edges:
+        ref = edge_ref(edge)
+        if ref is not None and ref.target_port:
+            linked.setdefault(ref.target, set()).add(ref.target_port)
+
+    def height(node: dict[str, Any], meta: dict[str, Any]) -> float:
+        return float(estimate_node_height(node, node_meta(meta), frozenset(linked.get(str(node.get("id")), ()))))
+
+    boxes: dict[str, Box] = {}
+    for node in there:
+        position = _node_position(node)
+        if position is not None:
+            size = _node_size(node)
+            meta = _object_info(ctx, str(node.get("type") or "")) or node.get("node_info") or {}
+            tall = size[1] if node.get("type") == "group" else height(node, meta)
+            boxes[str(node.get("id"))] = Box(position[0], position[1], size[0], tall)
+    places = place(
+        {name: height(node, node["node_info"]) for name, node in added.items()},
+        [(edge["from"]["node"], edge["to"]["node"]) for edge in edges],
+        boxes,
+    )
+    for name, node in added.items():
+        node["position"] = list(places[name])
 
 
 def _remove_edge(ctx: ToolContext, edge_id: str, **kwargs: Any) -> dict[str, Any]:
@@ -3362,10 +3736,14 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "list_available_nodes",
-        "Search node types by query (ID, name, aliases, description, citation DOI) or normalized category. "
-        "Returns at most 30 matches with total/offset; use get_node_info for full contracts.",
+        "Search node types by words or normalized category. Each word of a search may stand anywhere (ID, name, aliases, "
+        "description, category, citation DOI), in any order; the best match comes first. When no node has all words, those "
+        "with the most of them come, and lacks names the words each of them misses. To look up every step of a plan at "
+        "once, give queries: the answer then has one short list for each. Returns at most 30 matches with total/offset; "
+        "use get_node_info for full contracts.",
         [ToolParameter("category", "string", "Optional category filter, e.g. RNA-Seq matches rna_seq", required=False, default=None),
-         ToolParameter("query", "string", "Optional search term or exact paper DOI", required=False, default=None),
+         ToolParameter("query", "string", "One search: a tool's name, a few words such as 'adapter trimming', or an exact paper DOI", required=False, default=None),
+         ToolParameter("queries", "array", f"Several searches at once, at most {_SEARCHES_AT_ONCE}: one for each step you look for, e.g. ['paired fastq', 'adapter trimming', 'multiqc']", required=False, default=None, items={"type": "string"}),
          ToolParameter("max_results", "integer", "Page size (max 30, defaults to 12)", required=False, default=12),
          ToolParameter("offset", "integer", "Pagination offset", required=False, default=0)],
         _list_available_nodes,
@@ -3451,13 +3829,46 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "add_node",
-        "Add a registry-backed node to the workflow with safe unique IDs and default parameters.",
+        "Add one registry-backed node to the workflow with a safe unique ID and default parameters. For more than one use add_steps.",
         [
             ToolParameter("node_type", "string", "Node type ID"),
             ToolParameter("position", "array", "[x, y] canvas coordinates", required=False, default=None),
             ToolParameter("params", "object", "Parameter values to override", required=False, default=None),
         ],
         _add_node,
+        mutates=True,
+    ),
+    ToolDefinition(
+        "add_steps",
+        "Add several nodes with their settings and their links in one call, for a whole workflow or a part of one. You name "
+        "each step yourself; links use these names, or the IDs of nodes that are there already. All or nothing: when "
+        "anything is wrong (a type, a setting, an output or input that does not exist, data that does not fit), nothing is "
+        "added and mistakes lists everything to correct, with what would be right. The answer gives the real ID of each "
+        f"step. Settings you leave out keep their defaults, and the steps are placed for you. At most {_STEPS_AT_ONCE} "
+        f"steps and {_LINKS_AT_ONCE} links.",
+        [
+            ToolParameter("steps", "array", "The steps to add (an empty list to add only links)", items={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Your own short name for this step, e.g. trim"},
+                    "type": {"type": "string", "description": "Node type ID, e.g. fastp"},
+                    "params": {"type": "object", "description": "Settings that differ from the defaults, by input name"},
+                },
+                "required": ["name", "type"],
+            }),
+            ToolParameter("links", "array", "The links, each from an output to an input. An input that gathers several "
+                          "values takes several links, in this order", required=False, default=None, items={
+                "type": "object",
+                "properties": {
+                    "from_node": {"type": "string", "description": "Name of a step above, or ID of an existing node"},
+                    "from_output": {"type": "string", "description": "Output name"},
+                    "to_node": {"type": "string", "description": "Name of a step above, or ID of an existing node"},
+                    "to_input": {"type": "string", "description": "Input name"},
+                },
+                "required": ["from_node", "from_output", "to_node", "to_input"],
+            }),
+        ],
+        _add_steps,
         mutates=True,
     ),
     ToolDefinition(
@@ -3578,7 +3989,7 @@ _TOOLS_BY_NAME: dict[str, ToolDefinition] = {tool.name: tool for tool in ALL_TOO
 _EDITOR_TOOLS = frozenset({
     "get_workflow_summary", "list_available_nodes", "get_node_info",
     "validate_workflow", "get_dependency_report", "list_workflow_templates",
-    "add_node", "update_node", "remove_node", "add_edge", "remove_edge", "load_template",
+    "add_node", "add_steps", "update_node", "remove_node", "add_edge", "remove_edge", "load_template",
     "set_workflow_name", "set_workflow_description", "add_group", "add_note", "extract_subgraph",
     "add_subgraph_instance", "list_flow_control_nodes", "search_literature", "get_paper",
     "citation_lookup", "list_skills", "load_skill",

@@ -172,7 +172,10 @@ async def test_ai_chat_reports_malformed_tool_arguments_without_running_tool(mon
 
 
 @pytest.mark.asyncio
-async def test_hosted_model_label_has_explicit_litellm_provider(monkeypatch):
+@pytest.mark.parametrize(("model", "headers"), [
+    (HOSTED_MODEL, {}), ("bionodulo-private-claude-opus", {"X-Team-Id": "team-1"}),
+])
+async def test_hosted_model_label_has_explicit_litellm_provider(monkeypatch, model, headers):
     import litellm
 
     captured = {}
@@ -189,9 +192,11 @@ async def test_hosted_model_label_has_explicit_litellm_provider(monkeypatch):
     monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
     response = await chat_with_tools(
         "hello", workflow=None, history=[], provider=HOSTED_PROVIDER,
-        model=HOSTED_MODEL, api_key="signed-in-user-token", api_base=hosted_api_base(),
+        model=model, api_key="signed-in-user-token", api_base=hosted_api_base(), extra_headers=headers,
     )
     assert response.reply == "ready"
+    assert captured["model"] == f"openai/{model}"
+    assert captured.get("extra_headers", {}) == headers
     assert captured["custom_llm_provider"] == "openai"
     assert captured["api_base"] == hosted_api_base()
 

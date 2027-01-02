@@ -23,6 +23,8 @@ class ToolParameter:
     description: str
     required: bool = True
     default: Any = None
+    #: What an entry of a list is, as a JSON schema.
+    items: dict[str, Any] | None = None
 
 
 @dataclass

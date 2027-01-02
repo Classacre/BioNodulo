@@ -23,13 +23,14 @@ FIELDS = {
 
 def test_the_script_gives_a_file_field_to_the_inputs_the_editor_gives_one() -> None:
     """The same list as in web/src/test/inputStepFields.test.tsx, over every step of the catalogue."""
-    from scripts.relayout_templates import _is_inline_file, _node_meta, _object_info
+    from bionodulo.workflow.node_size import is_inline_file
+    from scripts.relayout_templates import _node_meta, _object_info
 
     found: dict[str, list[str]] = {}
     for node_type in _object_info():
         meta = _node_meta(node_type)
         inputs = {**meta["input_types"]["required"], **meta["input_types"]["optional"]}
-        both = [key for key, spec in inputs.items() if _is_inline_file(spec)]
+        both = [key for key, spec in inputs.items() if is_inline_file(spec)]
         if both:
             found[node_type] = both
     assert found == FIELDS
@@ -43,14 +44,14 @@ def _height(node_type: str, params: dict[str, Any], linked: tuple[str, ...] = ()
 
 @pytest.mark.parametrize("node_type", sorted(FIELDS))
 def test_a_field_makes_the_step_taller_and_a_link_takes_it_away(node_type: str) -> None:
-    from scripts.relayout_templates import NODE_FILE_FIELD_H, NODE_LINKED_ROW_H
+    from bionodulo.workflow.node_size import NODE_FILE_FIELD_H, NODE_LINKED_ROW_H
 
     fields = FIELDS[node_type]
     assert _height(node_type, {}) - _height(node_type, {}, tuple(fields)) == len(fields) * (NODE_FILE_FIELD_H - NODE_LINKED_ROW_H)
 
 
 def test_each_further_read_file_takes_a_line() -> None:
-    from scripts.relayout_templates import NODE_TEXT_LINE_H
+    from bionodulo.workflow.node_size import NODE_TEXT_LINE_H
 
     one = _height("input_fastq", {"reads": ["R1.fq"]})
     assert _height("input_fastq", {"reads": ["R1.fq", "R2.fq"]}) == one + NODE_TEXT_LINE_H

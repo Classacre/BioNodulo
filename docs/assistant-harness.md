@@ -14,6 +14,8 @@ This page says how a turn works.
 | `bionodulo/ai/runtime.py` | Typed events, sequential tool loop, budgets, repeated-failure guard, proposals |
 | `bionodulo/ai/assistant.py` | Prompt and context, attachments, paper drafts, LiteLLM adapter, assembly of the streamed reply |
 | `bionodulo/ai/tools.py` | Workflow tools, the full tool list, execution, availability and shared-editor restrictions |
+| `bionodulo/ai/node_search.py` | The search of the node catalogue by words, behind `list_available_nodes` |
+| `bionodulo/ai/placing.py` | Where the steps go that `add_steps` adds |
 | `bionodulo/ai/tool_types.py` | `ToolDefinition` and `ToolParameter`, the schema of every tool |
 | `bionodulo/ai/research_tools.py` | Literature tools |
 | `bionodulo/ai/skills.py` | Skill packs and their four tools |
@@ -33,7 +35,11 @@ and model.
 
 An own API key or an own base URL always wins. Without either, a signed-in
 request uses the hosted assistant: the model label `bionodulo-ai` at
-`/api/ai/proxy/v1` of the cloud, with the person's token. The own key is the
+`/api/ai/proxy/v1` of the cloud, with the person's token. Two more fields of a
+request count only then: `assistant_model`, one of the website's private models
+(`bionodulo-private-...`), which takes the place of the label and is asked at
+`/api/ai/proxy/private/v1`, and `team_id`, which goes along as the header
+`X-Team-Id`. The own key is the
 setting: for `openai`, `anthropic` and `openrouter`, a key in an environment
 variable such as `OPENAI_API_KEY` does not count. The `litellm` provider has a
 base URL of its own (`BIONODULO_LITELLM_BASE_URL`, else
@@ -49,8 +55,11 @@ through to their endpoint without a key.
 
 In editor mode the assistant is always the hosted one. The token comes from the
 `X-BioNodulo-Authorization` header. Shared settings and keys are never used, and
-the request cannot name a model. An error of the hosted assistant never passes
-the provider's text on (`friendly_hosted_error`).
+the request can name no other model than a private one. An error of the hosted
+assistant never passes the provider's text on (`friendly_hosted_error`). Only
+what the website itself says of private AI, which begins with `Private AI: `,
+reaches the person as it is, and what the engine says in words of its own
+(`TurnError`): an answer that was empty, too long or broken off.
 
 ## Turn lifecycle
 
@@ -71,10 +80,39 @@ reviewable draft, not evidence the canvas changed.
 
 ## Tools
 
-There are 40 tools: 33 for the workflow, its runs and the computer
+There are 41 tools: 34 for the workflow, its runs and the computer
 (`_WORKFLOW_TOOLS` in `tools.py`), 3 for literature and 4 for skills.
 
-**Editor mode.** The shared editor offers, and runs, only the 24 tools in
+**Building a workflow in few rounds.** Each round sends the whole conversation
+again, so a workflow is not built step by step. The system prompt tells the
+model to plan first, to look all steps up in one or two turns, to add them in
+one call and then to validate.
+
+- `list_available_nodes` searches by words. Each word may stand anywhere (id,
+  name, aliases, description, category, DOI), and a plural, another form
+  (trimming, trim), a hyphen or an underscore makes no difference. First comes
+  the step that is called like the whole search, then steps with all words in
+  id and name, then the others by where their words stand. When no step has all
+  words, those with the most of them come, each with what it `lacks`. A step
+  named in the search is found either way. Of equal steps a hidden, visual or
+  withdrawn one comes last.
+- With `queries` one call answers up to 8 searches (`searches`, one page each,
+  with shorter entries). The pages are shortened until the answer fits what the
+  model reads, and every search keeps its best step.
+- `add_steps` adds up to 40 steps and 120 links in one call. The model names the
+  steps, and links use these names or the ids of steps that are there. It is all
+  or nothing: every mistake (type, setting, output, input, data that does not
+  fit, a circle) is listed in `mistakes` with what would be right, and nothing
+  changes. Else `added_steps` gives the id of each name. It adds through the code
+  and the checks of `add_node` and `add_edge`. Three things only it refuses: a
+  setting the step does not have, which `add_node` stores and no run reads; a
+  circle; and data that is for certain of another kind than its input takes
+  (`types_disagree`). The last two `add_edge` leaves to `validate_workflow`.
+- The new steps are placed from left to right along their links, right of the
+  steps they read from, and on nothing that is there. Nothing else moves. Their
+  heights are the canvas's estimate (`bionodulo/workflow/node_size.py`).
+
+**Editor mode.** The shared editor offers, and runs, only the 25 tools in
 `_EDITOR_TOOLS`: reading and drafting the graph, reading templates, literature,
 `list_skills` and `load_skill`. They touch no files, runs, logs or settings. One
 test (`tool_available`) decides both what is offered to the model and what is
@@ -133,9 +171,19 @@ standard library only.
 
 ## Bounded execution and failure handling
 
-- 12 tool rounds. The HTTP request cannot change this; a Python caller of
+- 30 tool rounds. The HTTP request cannot change this; a Python caller of
   `chat_with_tools` may set `max_tool_rounds`, up to 40.
+- A turn that runs out of rounds or time does not fail. It proposes what it has
+  built so far, and its reply says that it is not finished and that "go on"
+  continues it. Only when nothing had come of it yet it ends with an error.
+- A turn that an error ends proposes what it had built before the error is told.
 - Model request: 90 seconds; individual tool: 45 seconds; entire turn: 240 seconds.
+  Private AI thinks before it answers and is paid for also when it is cut off, so
+  a request to the hosted assistant may take 200 seconds and its turn 260. The
+  website decides who answers a request that names no model, so it holds there too.
+- No provider may be silent for more than 90 seconds. The website sends a sign of
+  life every 15 seconds while private AI thinks, but only in a stream, so a
+  request to the hosted assistant is always streamed.
 - Coroutine tools run on the event loop; every other tool runs in a worker
   thread, so a slow tool cannot stall other requests. At the 45-second limit
   the turn stops waiting; a thread already running finishes its work on its
@@ -168,7 +216,8 @@ standard library only.
 - Malformed arguments, unavailable tools, nested domain errors, empty replies,
   incomplete streams and truncated model output cannot become silent success.
 - UI allows 90 seconds for cold-start response headers, then 35 seconds of stream
-  inactivity; its overall deadline is 270 seconds. Backend deadlines are separate.
+  inactivity; its overall deadline is 270 seconds. Backend deadlines are separate
+  and end a turn before that.
 - Local ASGI disconnects cancel the task. Hosted disconnect propagation also
   depends on the reverse proxy and Lambda adapter. Already-started external
   operations cannot be assumed reversible or stopped by closing a connection.
@@ -212,9 +261,11 @@ and its answer is not streamed. The app wires blank input nodes to the required
 files, checks the graph and writes the final reply itself (`paper_reply`).
 
 A PDF with no DOI on an empty canvas, without one single method (`pdf_draft`),
-also reduces the tools, but the model plans the graph and writes the reply. The
-app completes its input nodes and checks it. Existing canvases keep the general
-graph editing.
+also reduces the tools, but the model plans the graph, places its steps and
+writes the reply. The app adds the input nodes that are missing, leaves a file
+the model has no path for empty, and checks the whole. A draft that cannot run
+yet is proposed all the same and says what is wrong. Existing canvases keep the
+general graph editing.
 
 A proposal is checked before it is shown, and its source and limits are saved in
 the workflow description. These are illustrative drafts: passing structural
@@ -257,8 +308,8 @@ does not run the workflow.
 ## Hosted deployment contract
 
 The website holds the upstream credentials. The app asks for the neutral hosted
-model label and names the OpenAI protocol, because LiteLLM cannot infer a
-provider from that label (`_call_llm`). The website's editor proxy obtains a
+model label, or a private model by its id, and names the OpenAI protocol, because LiteLLM cannot infer a
+provider from either (`_call_llm`). The website's editor proxy obtains a
 Clerk session token that lasts for the bounded turn (300 seconds), so later
 model requests do not reuse a 60-second browser token. That credential stays on
 the server side.
@@ -268,7 +319,8 @@ and an IAM-authenticated Function URL in `RESPONSE_STREAM` mode. Lambda and
 website route budgets are 300 seconds. The website forwards cancellation and
 streams the body without buffering it.
 
-The website's model proxy may move to another provider only before it has
+Private AI has no other provider to move to: what it cannot answer is an error.
+For everybody else the website's model proxy may move to another provider only before it has
 committed a reply to one, and has 85 seconds for that. A committed stream cannot
 fail over, so a partial failure must be visible; it may be silent for 45 seconds
 at a time, and the whole request lasts 280 seconds at most. The chain and its limits are in the website's
