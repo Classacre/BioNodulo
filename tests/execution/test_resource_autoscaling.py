@@ -62,6 +62,11 @@ class TestAutoScaleThreads:
             result = auto_scale_threads({"threads": 4})
             assert result["threads"] == 4
 
+    def test_a_number_written_as_text_becomes_one_also_at_the_cap(self):
+        for cap, text, number in ("1", "1", 1), ("4", "16", 16), ("8", "2", 8):
+            with patch.dict(os.environ, {"BIONODULO_MAX_THREADS": cap}):
+                assert auto_scale_threads({"threads": text}) == {"threads": number}
+
     def test_passes_side_by_side_divide_the_cap(self):
         with patch.dict(os.environ, {"BIONODULO_MAX_THREADS": "8"}):
             assert auto_scale_threads({"threads": 1}, passes=4)["threads"] == 2

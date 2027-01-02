@@ -451,6 +451,8 @@ def test_a_step_is_told_that_the_pipeline_made_its_environment(tmp_path: Path, m
         raise ValueError("seen")
 
     monkeypatch.setattr("bionodulo.execution.engine.resume_check.plan_run", plan_run)
+    # The step sets it for its process, which is that of the other tests here.
+    monkeypatch.setenv("BIONODULO_MAX_THREADS", "1")
     with pytest.raises(run_step.StepError, match="seen"):
         asyncio.run(run_step.run_step(tmp_path / "workflow.json", "told", tmp_path / "results"))
     assert [environment.on_path for environment in given] == [True]

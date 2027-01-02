@@ -59,7 +59,7 @@ function getDuration(options: NotificationOptions) {
 
 function scheduleDismiss(notification: NotificationRecord) {
   const existing = timers.get(notification.id);
-  if (existing) window.clearTimeout(existing);
+  if (existing) clearTimeout(existing);
   timers.delete(notification.id);
 
   if (!notification.duration) return;
@@ -137,14 +137,14 @@ export function dismissNotification(id: string): void {
   if (index < 0) return;
 
   const timer = timers.get(id);
-  if (timer) window.clearTimeout(timer);
+  if (timer) clearTimeout(timer);
   timers.delete(id);
   notifications = notifications.filter(item => item.id !== id);
   emit();
 }
 
 export function dismissAllNotifications(): void {
-  timers.forEach(timer => window.clearTimeout(timer));
+  timers.forEach(timer => clearTimeout(timer));
   timers.clear();
   notifications = [];
   emit();
