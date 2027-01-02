@@ -27,7 +27,7 @@ export const MODALS = {
   share: { component: lazy(() => import('../../collab/ShareDialog')) },
   invite: { component: lazy(() => import('../../collab/InviteDialog')) },
   versions: { component: lazy(() => import('../versions/VersionsDialog')) },
-  audit: { component: lazy(() => import('../../collab/AuditLog')) },
+  audit: { component: lazy(() => import('../auditLog/AuditLogDialog')) },
 } as const;
 
 export type ModalId = keyof typeof MODALS;
@@ -36,6 +36,8 @@ export type ModalId = keyof typeof MODALS;
 export interface ModalArgs {
   /** The nodes to edit together: the selection when the dialog opened. */
   bulkParams: { nodeIds: readonly string[] };
+  /** Opens on what an AI did, or on everything when left out. */
+  audit: { assistantOnly: boolean } | undefined;
   /** What a dropped file put into the dialog; the dialog is empty when left out. */
   import: ImportDraft | undefined;
   /** The two runs the comparison opens on; the newest comparable runs when left out. */

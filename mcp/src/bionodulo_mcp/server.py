@@ -61,6 +61,9 @@ mcp = FastMCP(
     ),
 )
 
+# An AI calls these tools: the audit log of the workflow is told so with every change and every run.
+_BY_AN_AI: dict[str, Any] = {"audit": {"app": True}}
+
 _settings = load_settings()
 _cloud: CloudClient | None = None
 _desktop: DesktopClient | None = None
@@ -162,7 +165,7 @@ async def get_credit_balance() -> Any:
 @_cloud_registration(mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True}))
 @_guard
 async def get_credit_usage() -> Any:
-    """Get the team's detailed credit usage / consumption ledger."""
+    """Get the team's credit ledger: runs, stored files, data sent out, grants and top-ups."""
     return await _cloud_client().get("/api/billing/usage")
 
 
@@ -212,17 +215,24 @@ async def estimate_run_cost(
 ) -> Any:
     """Get the credit rate per second/hour of a machine size and whether the plan allows it.
 
-    Also returns the plan's limits and the rates every price is computed
-    from. Size the machine with vcpu and ram_gb, or resource_profile "gpu"
-    for a GPU worker; with no size the estimate is for 2 vCPU / 16 GB.
+    There is a fixed list of machines. Ask for what the workflow needs: the run
+    gets, and is charged for, the smallest machine that covers it. `vcpu` and
+    `ramGb` in the answer are that machine, `requested` is what was asked for,
+    `notice` says when the machine is larger (tell the user), and `machines`
+    lists them all, cheapest first. Also returns the plan's limits and the
+    rates every price is computed from. Size the machine with vcpu and ram_gb,
+    or resource_profile "gpu" for a GPU worker; with no size the estimate is
+    for 2 vCPU / 16 GB. This is a rate, not a prediction of the total. You pay
+    by the second from the moment your machine has started until it is switched
+    off, also when you cancel. Looking for a machine is free.
 
     Args:
-        vcpu: Number of virtual CPUs (with ram_gb).
-        ram_gb: RAM in GB (with vcpu).
+        vcpu: Virtual CPUs needed, up to 128 (with ram_gb).
+        ram_gb: RAM needed in GB, up to 1024 (with vcpu).
         resource_profile: "gpu" for an A10 worker (vcpu and ram_gb then size its
-            CPU and RAM). The other names are retired presets that run as fixed
-            sizes (vCPU / GB RAM): micro 1/4, small 2/16, medium 8/64,
-            large 16/128, xlarge 32/256, extreme 64/1024.
+            CPU and RAM). The other names are retired presets that run on fixed
+            machines (vCPU / GB RAM): micro 2/8, small 2/16, medium 8/64,
+            large 16/128, xlarge 32/256, extreme 128/1024.
         gpu_count: A10 GPUs, 1 to 4; only with resource_profile "gpu".
     """
     sizing = _sizing(vcpu, ram_gb, resource_profile, gpu_count)
@@ -266,7 +276,9 @@ async def get_run_status(run_id: str) -> Any:
     """Get a run's current status snapshot.
 
     Returns id, status, recent logs, errorMessage (if failed), outputLocation,
-    durationMs, creditsUsed, createdAt and completedAt. Passwords, tokens and
+    durationMs, creditsUsed, createdAt and completedAt. While a run waits for
+    its machine, `startup` says how far that is; `charged` on its steps says
+    whether the start-up of that machine is paid for. Passwords, tokens and
     keys in the logs read ***.
 
     Args:
@@ -358,16 +370,20 @@ async def submit_run(
 
     Returns {runId, status: "queued"} — poll with get_run_status. Size the
     machine with vcpu and ram_gb, or resource_profile "gpu" for a GPU worker;
-    with no size the run gets 2 vCPU / 16 GB.
+    with no size the run gets 2 vCPU / 16 GB. The run gets, and is charged for,
+    the smallest machine that covers the size: `machine` in the answer names
+    it, and `notice` says when it is larger than asked for (tell the user).
+    estimate_run_cost shows it before the run. A run is charged until its
+    machine is switched off, also when it is cancelled.
 
     Args:
         workflow_id: Id of a saved workflow (see list_workflows).
-        vcpu: Number of virtual CPUs (with ram_gb).
-        ram_gb: RAM in GB (with vcpu).
+        vcpu: Virtual CPUs needed, up to 128 (with ram_gb).
+        ram_gb: RAM needed in GB, up to 1024 (with vcpu).
         resource_profile: "gpu" for an A10 worker (vcpu and ram_gb then size its
-            CPU and RAM). The other names are retired presets that run as fixed
-            sizes (vCPU / GB RAM): micro 1/4, small 2/16, medium 8/64,
-            large 16/128, xlarge 32/256, extreme 64/1024.
+            CPU and RAM). The other names are retired presets that run on fixed
+            machines (vCPU / GB RAM): micro 2/8, small 2/16, medium 8/64,
+            large 16/128, xlarge 32/256, extreme 128/1024.
         gpu_count: A10 GPUs, 1 to 4; only with resource_profile "gpu".
         parameters: Workflow parameter overrides.
         inputs: Uploads the run reads: {"artifacts": {"<the exact text the step or
@@ -380,7 +396,7 @@ async def submit_run(
     sizing = _sizing(vcpu, ram_gb, resource_profile, gpu_count)
     if "error" in sizing:
         return {"ok": False, "error": sizing["error"]}
-    body: dict[str, Any] = {"workflowId": workflow_id, **sizing}
+    body: dict[str, Any] = {"workflowId": workflow_id, **sizing, **_BY_AN_AI}
     if parameters:
         body["parameters"] = parameters
     if inputs:
@@ -393,10 +409,14 @@ async def submit_run(
 async def cancel_run(run_id: str) -> Any:
     """Cancel a queued or running cloud run.
 
+    The run is charged up to the cancel and until its machine has stopped, also
+    while the machine is still starting; before there is a machine it costs
+    nothing.
+
     Args:
         run_id: The run id to cancel.
     """
-    return await _cloud_client().post(f"/api/runs/{run_id}/cancel")
+    return await _cloud_client().post(f"/api/runs/{run_id}/cancel", json=_BY_AN_AI)
 
 
 # ---------------------------------------------------------------------------
@@ -468,7 +488,7 @@ async def create_workflow(
         description: Optional description.
         definition: Optional node-graph definition ({nodes: [...], edges: [...]}).
     """
-    body: dict[str, Any] = {"name": name}
+    body: dict[str, Any] = {"name": name, **_BY_AN_AI}
     if description is not None:
         body["description"] = description
     unset: list[str] = []
@@ -509,6 +529,7 @@ async def update_workflow(
         body["definition"] = definition
     if not body:
         return {"ok": False, "error": "Provide at least one of name, description, definition"}
+    body.update(_BY_AN_AI)
     client = _cloud_client()
     unset: list[str] = []
     if may_hold_a_mask(definition):

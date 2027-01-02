@@ -277,7 +277,7 @@ describe('before anything leaves this computer', () => {
     // The price by the rate the website answered: 2 vCPU x 0.002 x 3600.
     expect(questionText()).toEqual([
       "These files are uploaded to your team's cloud files: data/reads_1.fastq.gz (1.2 GB), data/patient.csv (2.0 KB). 1.2 GB in all.",
-      'Machine: 2 vCPU / 8 GB, 14 credits per hour.',
+      'Machine: 2 vCPU / 8 GB, 14 credits per hour. You pay by the second from the moment your machine has started until it is switched off, also when you cancel. Looking for a machine is free.',
       'The workflow is stored in your cloud account, with the paths of these files as they stand in its steps.',
     ]);
     await passes(5_000);

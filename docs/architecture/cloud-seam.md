@@ -70,6 +70,20 @@ it has (`features/cloudRuns/cloudRunEvents.ts`) and hands it to the same reducer
 asked less often (`RUNS_AT_FULL_PACE`). How the run ends is read from the run (`GET /api/runs/{id}?logs=none`), because its outputs are
 stored after the engine is done.
 
+**Before the worker reports.** The answer of `GET /api/runs/{id}` names the steps of the start with their times in `startup`, a field
+outside the contract. `features/runs/runStartup.tsx` has the words for them: lines in the console, and the present step with a clock on
+the run's card and in its message while it waits. The same lines stand in the text of the log behind `[start-up] `, for programs and for
+editors without the steps, so they are left out when the steps are there. A website that names none leaves the sentences about waiting.
+What is free and what is charged is said only where the website says it: `charged` on a step, and `chargedSeconds` for a run whose search is
+free. What a run costs in general stands in `en-surfaces/cloudCharge.ts`, in the words of the website's price list (`CHARGE_RULE_SHORT` in
+SITE `apps/web/lib/pricing.ts`): change both. The Compute panel, the questions before a run and the sample sheet show it.
+
+**The machine.** The website has a fixed list of machines and names it in `machines`, cheapest first, in its answer to
+`POST /api/billing/estimate`; a run gets the first one that covers the size it asks for. The list stands nowhere else:
+`features/cloudRuns/machines.ts` reads it, the Compute panel offers it, and a stored size between two machines is replaced by its
+machine. In the answer to `POST /api/runs`, `machine` and `notice` say when the run got a larger one than it asked for. These fields are
+outside the contract. A website that names no machines leaves the sliders, and any size can be chosen.
+
 **The log.** The stored text of the log is read until the first event of a step, and to the end for a worker that posts none
 (`pollCloudRun.ts`). So a line has to be posted as a `log` event to be shown later. The worker does that with its own lines too, masked:
 that a step is still at work, a saved checkpoint, the upload, the cleaning up. A line that repeats becomes an event less often in a long

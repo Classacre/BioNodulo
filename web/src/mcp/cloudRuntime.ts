@@ -1,6 +1,5 @@
 import type { WorkflowRow } from '@bionodulo/contract';
 import type { CloudConfig } from '../state/appAtoms';
-import type { Workflow } from '../types';
 import { record, type OpenContext, type WorkbenchHost } from './hostUtils';
 
 export type CloudSurface = 'editor' | 'website';
@@ -10,9 +9,12 @@ export interface PaidRunReview {
   teamId: string;
   remaining: number;
   creditsPerHour: number;
+  /** The machine the run gets and is charged for. */
   vcpu: number;
   ramGb: number;
   gpuCount?: number;
+  /** The size that was asked for, when the machine is larger. */
+  requested?: { vcpu: number; ramGb: number };
 }
 export type ConfirmPaidRun = (review: PaidRunReview) => Promise<boolean>;
 
@@ -34,13 +36,16 @@ function apiPath(path: string): string {
 }
 
 async function confirmPaidRun(review: PaidRunReview): Promise<boolean> {
-  const { confirmDialog } = await import('../components/ui');
-  return confirmDialog({
-    title: 'Review paid cloud run',
-    message: `Run the saved workflow ${review.workflowId} on ${review.vcpu} vCPU / ${review.ramGb} GB RAM${review.gpuCount ? ` / ${review.gpuCount} A10 GPU(s)` : ''} for team ${review.teamId}? The rate is ${review.creditsPerHour} BioNodulo credits per hour; ${review.remaining} credits remain. The final charge depends on duration. This authorizes one run attempt.`,
-    confirmLabel: 'Confirm paid run',
-    cancelLabel: 'Cancel',
-  });
+  const [{ confirmDialog }, { paidRunQuestion }] = await Promise.all([import('../components/ui'), import('./paidRunQuestion')]);
+  return confirmDialog(paidRunQuestion(review));
+}
+
+/** What the website says was asked for, when its machine is larger; an older website says nothing. */
+function askedFor(estimate: Record<string, unknown>): Pick<PaidRunReview, 'requested'> {
+  const requested = record(estimate.requested);
+  const size = { vcpu: Number(requested.vcpu), ramGb: Number(requested.ramGb) };
+  if (estimate.gpuCount || !(size.vcpu > 0) || !(size.ramGb > 0)) return {};
+  return size.vcpu === Number(estimate.vcpu) && size.ramGb === Number(estimate.ramGb) ? {} : { requested: size };
 }
 
 /** An approved paid run, by what was asked: the workflow, the compute, the inputs and parameters, the team and its scope. */
@@ -212,7 +217,7 @@ export class McpCloudRuntime {
         if (!(Number(balance.remaining) > 0) || estimate.allowed !== true || !(Number(estimate.creditsPerHour) > 0)
           || !(Number(estimate.vcpu) > 0) || !(Number(estimate.ramGb) > 0))
           throw new Error(String(estimate.error || 'Your plan or credit balance does not allow this cloud run.'));
-        if (!approved && !await this.review({ workflowId: id, teamId: this.teamId, remaining: Number(balance.remaining), creditsPerHour: Number(estimate.creditsPerHour), vcpu: Number(estimate.vcpu), ramGb: Number(estimate.ramGb), ...(estimate.gpuCount ? { gpuCount: Number(estimate.gpuCount) } : {}) }))
+        if (!approved && !await this.review({ workflowId: id, teamId: this.teamId, remaining: Number(balance.remaining), creditsPerHour: Number(estimate.creditsPerHour), vcpu: Number(estimate.vcpu), ramGb: Number(estimate.ramGb), ...(estimate.gpuCount ? { gpuCount: Number(estimate.gpuCount) } : {}), ...askedFor(estimate) }))
           throw new Error('Paid run cancelled. No compute was submitted.');
         if (this.scopeEpoch !== epoch || this.teamId !== destination || this.tabRevision(id) !== revision)
           throw new Error('The saved workflow or team changed during review. Review the current run again; no compute was submitted.');
@@ -230,12 +235,5 @@ export class McpCloudRuntime {
     });
   }
 
-  async sendMessage(text: string, workflow?: Workflow): Promise<void> {
-    if (workflow) {
-      const { contextDraft } = await import('./context');
-      await this.host.context(record(contextDraft({ workflow, team_id: this.teamId })));
-    }
-    await this.host.message(text);
-  }
   async openLink(url: string): Promise<void> { await this.host.openLink(url); }
 }

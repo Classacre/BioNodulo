@@ -52,12 +52,17 @@ desktop-only.
 
 Tabs live in the workflow hook (`hooks/workflow/useWorkflow.ts`); undo, unsaved
 state and save status in `features/workflow/documents.ts`; cloud saves and
-creation retries in `features/workflow/cloudSaveQueue.ts`; the revision polling
-in `features/workflow/useMcpRevisionPoller.ts`. There is no autosave. Writes
-carry the saved revision, which the document store holds for both transports. Eight-second polling adopts host changes in a
-clean tab; a changed remote revision preserves a dirty draft and offers explicit
+creation retries in `features/workflow/cloudSaveQueue.ts`. Writes
+carry the saved revision, which the document store holds for both transports.
+The open tab follows what the conversation saves and runs as a browser tab
+follows what is saved elsewhere (`features/workflow/followSaved.ts`,
+[the editor page](../../../docs/architecture/editor.md#a-workflow-in-a-tab)): every eight
+seconds one light question, and the workflow or the runs are read only when it says that they moved; after 10 minutes without a hand on
+the editor every 30 seconds, for as long as the view is visible. A
+clean tab takes the change over; a changed remote revision preserves a dirty draft and offers explicit
 recovery: Load latest, or Save mine as a copy. A stale read cannot advance a
-dirty draft's baseline. Run does not write a workflow that has no unsaved
+dirty draft's baseline. Without a saved workflow on screen the short run list is read instead, so that an
+empty canvas still goes to the workflow the conversation runs. Run does not write a workflow that has no unsaved
 change; it names the revision the tab is at.
 
 The shared AI panel sends messages to the host assistant, together with redacted

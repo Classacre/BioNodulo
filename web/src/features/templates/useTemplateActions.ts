@@ -3,9 +3,10 @@
 // dropped on the canvas or from the Files panel, a #share link) and what the
 // assistant applies. Each opens fitted on the canvas; content that replaces a
 // tab's own is one undo step and goes to the tab's room as a whole. Only what
-// the assistant applies is worked into a room, where others may have gone on
-// meanwhile (applyInRoom.ts). Who may only view a session gets everything they
-// open in a tab of its own: the shared one is not theirs to replace.
+// the assistant applies is worked into what is there by now, in a room and in a
+// tab that changed since the assistant was asked (applyInRoom.ts). Who may only
+// view a session gets everything they open in a tab of its own: the shared one
+// is not theirs to replace.
 import { useCallback, useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { getDefaultStore } from 'jotai';
@@ -27,6 +28,7 @@ import { withWorkflowId } from '../../utils/workflowId';
 import { clearShareHash, readWorkflowFromHash } from '../../utils/workflowShare';
 import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { renderRecentThumbnail } from '../../utils/workflowThumbnail';
+import { saveMarks } from '../auditLog/saveMarks';
 import { foreignContent, noteForeignContent } from '../runs/foreignContent';
 import { workflowDocuments } from '../workflow/documents';
 import { noteDroppedLinks, type OpenWorkflow } from '../workflow/openWorkflow';
@@ -67,6 +69,13 @@ function noteOpened(placed: number, beside: string | null, brought: Workflow | n
   const masked = brought && JSON.stringify(brought).includes('***') ? brought : null;
   if (placed === 0 && beside === null && !masked) return;
   import('./openedNotices').then(unit => unit.showOpenedNotices(placed, beside, masked, objectInfo), notifyCodeLoadFailure);
+}
+
+/** Whether the tab still holds what a proposal was made from. Where a no is wrong, working the proposal in gives the same. */
+function stillHolds(tab: OpenWorkflow | undefined, madeFrom: RoomContent): boolean {
+  const text = ({ nodes, edges, parameters, comments }: RoomContent, name: string) => (
+    JSON.stringify([name, nodes.map(({ node_info: _info, ...node }) => node), edges, parameters, comments]));
+  return tab !== undefined && text(tab, tab.name || madeFrom.name) === text(madeFrom, madeFrom.name);
 }
 
 export interface TemplateActionsHost {
@@ -279,36 +288,42 @@ export function useTemplateActions({
       const next = whole();
       // The assistant made it: a queue mode does not run it before the person presses Run.
       noteForeignContent(heldTab(), next);
+      workflowDocuments.setApart(activeWorkflowId);
+      saveMarks.note(activeWorkflowId, 'assistant');
       replaceDocument(placeOf(), activeWorkflowId, next);
     };
     const openBeside = () => {
       const beside = viewedOnly(activeWorkflowRef.current, t);
       const openedId = addWorkflow(whole(), { distinctName: true });
+      saveMarks.note(openedId, 'assistant');
       foreignContent.mark(openedId);
       canvasRef.current?.frameWorkflow(openedId);
       noteOpened(0, beside);
       return appliedTo(openedId);
     };
-    if (!collabSessionActive) {
+    // Somebody else may have changed the tab since (followSaved.ts), or the person did.
+    if (!collabSessionActive && (!madeFrom || stillHolds(heldTab(), madeFrom))) {
       replace();
       return appliedTo(activeWorkflowId);
     }
-    if (viewsSession()) return openBeside();
+    /** Who may only view the session may not write into its room; a tab outside it is their own. */
+    const viewsIt = () => collabSessionActive && viewsSession();
+    if (viewsIt()) return openBeside();
     const unit = await import('./applyInRoom').catch((error: unknown) => {
       logError('assistant.apply', error);
       toast.error(t('errorBoundary.loadFailedTitle'), { message: t('errorBoundary.loadFailedHint') });
     });
     if (!unit) return false;
     // Somebody made a viewer meanwhile may not write into the room any more.
-    const inRoom = () => activeWorkflowRef.current.id === activeWorkflowId
-      && getDefaultStore().get(collabRoomIdAtom) === activeWorkflowId && !viewsSession();
+    const asBefore = () => activeWorkflowRef.current.id === activeWorkflowId
+      && (getDefaultStore().get(collabRoomIdAtom) === activeWorkflowId) === collabSessionActive && !viewsIt();
     const applied = await unit.applyInRoom({
-      current: () => (inRoom() ? workflowsRef.current[placeOf()] ?? null : null),
+      current: () => (asBefore() ? workflowsRef.current[placeOf()] ?? null : null),
       update: updater => setWorkflow(placeOf(), updater),
       replace,
     }, shared, madeFrom);
     if (applied) return appliedTo(activeWorkflowId);
-    return activeWorkflowRef.current.id === activeWorkflowId && viewsSession() ? openBeside() : false;
+    return activeWorkflowRef.current.id === activeWorkflowId && viewsIt() ? openBeside() : false;
   }, [activeWorkflowId, activeWorkflowRef, addWorkflow, canvasRef, collabSessionActive, replaceDocument, setWorkflow, t, workflowsRef]);
 
   return { loadTemplate, importWorkflow, applyWorkflow, openRecent };

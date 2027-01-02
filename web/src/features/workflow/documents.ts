@@ -83,6 +83,8 @@ function signature(value: Graph): string {
 interface Step {
   before: Graph;
   after: Graph;
+  /** Not this person's: the tab took over what was saved elsewhere. */
+  elsewhere?: true;
 }
 
 /** What a live room did to one document, for its undo history (roomSteps.ts). */
@@ -128,6 +130,8 @@ export class DocumentHistory {
   workflow: Workflow;
   /** The content is being replaced from outside (a newer revision is loaded): the next render records it as a step. */
   replaced = false;
+  /** That content was saved elsewhere, and the person did nothing to get it. */
+  private fromElsewhere = false;
   private steps: Step[] = [];
   /** How many of the steps are done: the last of them is undone next, the one after them redone. */
   private index = 0;
@@ -272,14 +276,45 @@ export class DocumentHistory {
    * nobody ever filled is taken as a step (see RoomSync.replaceTab).
    */
   resume(workflow: Workflow): void {
-    const replaced = this.replaced;
+    const { replaced, fromElsewhere } = this;
     this.replaced = false;
+    this.fromElsewhere = false;
     this.workflow = workflow;
     if (this.hasPending) return;
     const shown = graphOf(workflow);
     if (replaced) this.room?.drawn(shown);
     else if (this.followRoom(this.current, shown)) return;
-    this.takeStep(shown, undefined, replaced);
+    if (fromElsewhere) this.takeElsewhere(shown);
+    else this.takeStep(shown, undefined, replaced);
+  }
+
+  /**
+   * What was saved elsewhere is one step together with what was taken over
+   * right before it, so a colleague who saves often pushes none of this
+   * person's steps out. What the person had undone stays within reach of Undo,
+   * as they did nothing that would cut it off: going back was a step, too.
+   */
+  private takeElsewhere(shown: Graph): void {
+    if (this.sameGraph(shown)) {
+      this.standOn(shown);
+      return;
+    }
+    const last = this.steps[this.index - 1];
+    const undone = this.steps.slice(this.index);
+    if (last?.elsewhere && undone.length === 0) {
+      last.after = shown;
+      this.current = shown;
+      return;
+    }
+    if (undone.length > 0) {
+      const here = this.current;
+      const camera = this.cameras[this.index];
+      this.index = this.steps.length;
+      this.current = undone[undone.length - 1].after;
+      this.append(here, camera);
+    }
+    this.append(shown);
+    this.steps[this.index - 1].elsewhere = true;
   }
 
   /**
@@ -345,12 +380,13 @@ export class DocumentHistory {
    * `held` is the document itself when it is not the one on screen, whose last
    * render may be older than what it holds.
    */
-  keepBeforeReplace(viewport: ViewportReader, held?: Workflow): void {
+  keepBeforeReplace(viewport: ViewportReader, held?: Workflow, elsewhere = false): void {
     if (held) this.workflow = held;
     this.settle(viewport);
     const shown = graphOf(this.workflow);
     if (!this.followRoom(this.current, shown)) this.takeStep(shown, viewport(), true);
     this.replaced = true;
+    this.fromElsewhere = elsewhere;
   }
 
   /** A step back exists, or an edit is queued that the move settles into one. */
@@ -366,9 +402,9 @@ export class DocumentHistory {
   /**
    * One step back or forward, taken in the document as it is now; null at
    * either end. `left`: how much of the step stays as it is because someone
-   * else changed it since.
+   * else changed it since. `elsewhere`: this took back what was not the person's.
    */
-  move(direction: -1 | 1, viewport: ViewportReader): (WorkflowHistorySnapshot & { left: number }) | null {
+  move(direction: -1 | 1, viewport: ViewportReader): (WorkflowHistorySnapshot & { left: number; elsewhere: boolean }) | null {
     // Undo immediately after an edit must work before the 350 ms debounce.
     this.settle(viewport);
     const step = this.steps[direction < 0 ? this.index - 1 : this.index];
@@ -382,7 +418,7 @@ export class DocumentHistory {
     const { graph, left } = this.room?.applyStep(from, to, graphOf(this.workflow)) ?? { graph: to, left: 0 };
     this.current = graph;
     this.workflow = { ...this.workflow, ...graph };
-    return { ...graph, viewport: this.cameras[this.index], left };
+    return { ...graph, viewport: this.cameras[this.index], left, elsewhere: direction < 0 && step.elsewhere === true };
   }
 
   invalidate(): void {
@@ -429,6 +465,7 @@ export class WorkflowDocuments {
   private readonly listeners = new Set<() => void>();
   private readonly statusListeners = new Set<() => void>();
   private readonly flushers = new Set<() => void>();
+  private readonly apartListeners = new Set<(id: string) => void>();
   private readonly leaveListeners = new Set<() => void>();
   private readonly roomTakenListeners = new Set<(id: string, revision: string) => void>();
 
@@ -809,13 +846,14 @@ export class WorkflowDocuments {
    * newer revision of its row, or by an assistant's proposal that is applied.
    * What the tab holds becomes a step, whatever put it there, and the new
    * content becomes the next one, so an undo goes back to exactly what was
-   * there. `held` is the tab's workflow, for a tab that is not on screen.
+   * there. `held` is the tab's workflow, for a tab that is not on screen;
+   * `elsewhere` says that the tab takes it over by itself (followSaved.ts).
    */
-  contentReplaced(id: string, held?: Workflow): void {
+  contentReplaced(id: string, held?: Workflow, elsewhere = false): void {
     const history = this.histories.get(id);
     if (!history?.valid) return;
     const onScreen = this.active?.history === history;
-    history.keepBeforeReplace(onScreen ? this.active!.viewport : () => undefined, onScreen ? undefined : held);
+    history.keepBeforeReplace(onScreen ? this.active!.viewport : () => undefined, onScreen ? undefined : held, elsewhere);
   }
 
   /**
@@ -896,6 +934,21 @@ export class WorkflowDocuments {
   /** Writes a pending local save now: before the page goes away, or before something reads what is stored. */
   flush(): void {
     for (const flusher of this.flushers) flusher();
+  }
+
+  /** Registers a save that can end where it is: see setApart. */
+  onSetApart(listener: (id: string) => void): () => void {
+    this.apartListeners.add(listener);
+    return () => { this.apartListeners.delete(listener); };
+  }
+
+  /**
+   * What was edited in a workflow so far is saved as it is, and the change that
+   * comes next is a save of its own: the audit log tells the assistant's
+   * proposal from what the person did before and after it.
+   */
+  setApart(id: string): void {
+    for (const listener of this.apartListeners) listener(id);
   }
 
   /** Registers work that must reach a document before another one takes its place on the canvas. */

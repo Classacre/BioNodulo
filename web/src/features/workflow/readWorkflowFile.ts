@@ -33,7 +33,9 @@ export function isPngFile(file: Pick<File, 'name' | 'type'>): boolean {
 /**
  * `value` when it is a BioNodulo workflow: nodes with an id of their own and a
  * type, and a list of links. The links themselves are read on opening, which
- * leaves out what it cannot use and says so (withReadableLinks).
+ * leaves out what it cannot use and says so (withReadableLinks). The workflow
+ * beside an exported pipeline also says how its steps run there (`portable`,
+ * bionodulo/converter/run_step.py): of no use here, and wrong after an edit.
  */
 export function asWorkflow(value: unknown): Workflow | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -42,7 +44,9 @@ export function asWorkflow(value: unknown): Workflow | null {
   if (!candidate.nodes.every(node => node && typeof node === 'object'
     && typeof node.id === 'string' && typeof node.type === 'string')) return null;
   if (new Set(candidate.nodes.map(node => node.id as string)).size !== candidate.nodes.length) return null;
-  return candidate as unknown as Workflow;
+  if (!('portable' in candidate)) return candidate as unknown as Workflow;
+  const { portable: _, ...workflow } = candidate;
+  return workflow as unknown as Workflow;
 }
 
 /** The workflow a PNG carries, or null. Rejects when the file cannot be read. */

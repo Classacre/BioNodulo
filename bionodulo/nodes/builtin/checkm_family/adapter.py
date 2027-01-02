@@ -7,6 +7,7 @@ from bionodulo.nodes.builtin._assembly_typing_contracts import (
     TOOLS_IUC_GIT_COMMIT,
     ToolsIUCCommandContract,
 )
+from bionodulo.nodes.command_node import only_runs_its_command
 
 
 # Copies <folder>/<bin id>/<file> to <port folder>/<bin id><ending> for every bin CheckM has a folder for.
@@ -97,6 +98,7 @@ class CheckMContractNode(ToolsIUCCommandContract):
             input_files, identifiers, "Give each bin its own name in element_identifiers."
         )
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         result = await super().run(**kwargs)
         mapper = getattr(self.__class__, "MAP_PLANNED_OUTPUTS", None)

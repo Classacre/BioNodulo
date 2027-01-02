@@ -488,7 +488,7 @@ test.describe('docking', () => {
     const asked = page.waitForRequest(request => new URL(request.url()).pathname === '/api/ai/chat/stream');
     await box.press('Enter');
     await asked;
-    await expect(page.locator('.ai-drawer .ai-activity-summary')).toBeVisible();
+    await expect(page.locator('.ai-drawer .ai-work').getByRole('status')).toBeVisible();
     await toggleHistory(page);
     await expect(page.getByRole('complementary', { name: 'History' })).toBeVisible();
     await expect(mark).toHaveAttribute('data-mark', 'replying');

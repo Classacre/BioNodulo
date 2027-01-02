@@ -27,11 +27,11 @@ import {
   clearCloudDrafts, CloudSaveQueue, cloudDraftsKey, cloudScopeId, readCloudDrafts, SIGNED_OUT_SCOPE, writeCloudDrafts,
   type CloudSaveHost, type CloudSaveStates, type ParkedQueue,
 } from './cloudSaveQueue';
+import { auditFlags, saveMarks } from '../auditLog/saveMarks';
 import { workflowDocuments } from './documents';
 import {
   createRequestId, emptyWorkflow, isSubstantiveDraft, noteDroppedLinks, openedFromOutside, workflowSaveKey, type OpenWorkflow,
 } from './openWorkflow';
-import { useMcpRevisionPoller } from './useMcpRevisionPoller';
 
 /** The tab state the cloud session reads and rewrites. */
 export interface WorkflowTabs {
@@ -298,7 +298,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
         }
 
         const loaded = await Promise.all(ids.map(id => getCloudWorkflow(id)
-          .then(row => ({ ...openedFromOutside(row), revision: cloudWorkflowRevision(row) }))
+          .then(row => ({ ...openedFromOutside(row), revision: cloudWorkflowRevision(row), received: row }))
           .catch(() => null)));
         if (!queue.alive()) return;
         const rows = loaded.filter((row): row is NonNullable<typeof row> => row !== null);
@@ -347,7 +347,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
         });
         for (const row of rows) {
           if (openRows.has(row.workflow.id)) continue;
-          queue.trackServerRow(row.workflow, row.revision, row.dropped > 0);
+          queue.trackServerRow(row.workflow, row.revision, row.dropped > 0, row.received);
           noteDroppedLinks(row.workflow.id, row.workflow.name, row.dropped);
         }
         tabRecordReady.current = opened.length === ids.length;
@@ -448,7 +448,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     if (!editorMode) throw new Error('This editor keeps its workflows on this computer');
     if (!wf.id) throw new Error('A cloud workflow must have a server ID');
     const { workflow: added, dropped } = openedFromOutside(wf);
-    queue.trackServerRow(added, cloudWorkflowRevision(wf), dropped > 0);
+    queue.trackServerRow(added, cloudWorkflowRevision(wf), dropped > 0, wf);
     workflowDocuments.announceLeave();
     setWorkflows(prev => {
       setActiveIndex(prev.length);
@@ -472,7 +472,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
       const row = await getCloudWorkflow(id);
       if (!queue.alive()) return false;
       const { workflow: wf, dropped } = openedFromOutside(row);
-      queue.trackServerRow(wf, cloudWorkflowRevision(row), dropped > 0);
+      queue.trackServerRow(wf, cloudWorkflowRevision(row), dropped > 0, row);
       setLoadError(0);
       workflowDocuments.announceLeave();
       setWorkflows(prev => {
@@ -515,10 +515,10 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
    * The row's content replaces the tab's, whatever the tab held. The tab's
    * open room gets it too: a later edit writes only what it changed.
    */
-  const adopt = useCallback((row: Workflow, revision?: string) => {
+  const adopt = useCallback((row: Workflow, revision?: string, elsewhere?: boolean) => {
     const { workflow: remote, dropped } = openedFromOutside(row);
-    workflowDocuments.contentReplaced(remote.id, current.current.find(wf => wf.id === remote.id));
-    queue.adopt(remote, revision, dropped > 0);
+    workflowDocuments.contentReplaced(remote.id, current.current.find(wf => wf.id === remote.id), elsewhere);
+    queue.adopt(remote, revision, dropped > 0, row);
     setWorkflows(previous => previous.map(wf => wf.id === remote.id ? remote : wf));
     if (getDefaultStore().get(collabRoomIdAtom) === remote.id) collabRoom.current?.replaceWorkflow(remote);
     noteDroppedLinks(remote.id, remote.name, dropped);
@@ -577,7 +577,9 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     const name = i18n.t('cloudSave.copyName', { name: wf.name || i18n.t('common.untitled') });
     copying.current.add(id);
     try {
-      const copy = await createCloudWorkflow(name, { clientRequestId: requestId, workflow: { ...wf, name }, ...context });
+      const copy = await createCloudWorkflow(name, {
+        clientRequestId: requestId, workflow: { ...wf, name }, ...context, audit: auditFlags(saveMarks.of(id)),
+      });
       if (!queue.alive()) return;
       if (!copy.id) throw new Error('Cloud workflow has no ID');
       if (!current.current.some(item => item.id === copy.id)) addCloudWorkflow(copy);
@@ -599,16 +601,18 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   /**
    * Makes sure the row holds the definition a cloud run is about to use, and
    * resolves to the row and the revision it holds it at. A row that already
-   * holds it is not written again.
+   * holds it is not written again. `sheetRow`: the definition is a row of a
+   * sample sheet, and the tab goes on holding its own.
    */
-  const persistForRun = useCallback(async (wf: Workflow): Promise<CloudRunTarget> => {
+  const persistForRun = useCallback(async (wf: Workflow, sheetRow?: boolean): Promise<CloudRunTarget> => {
     const context = queue.writeContext;
     if (!context) throw new Error('Cloud write identity unavailable');
     const id = wf.id || (await createCloudWorkflow(wf.name || i18n.t('common.untitled'), context)).id as string;
     if (!queue.alive()) return { id };
-    await queue.saveNow({ ...wf, id });
+    const own = sheetRow && current.current.find(item => item.id === id);
+    await (own ? queue.saveSheetRow({ ...wf, id }, own) : queue.saveNow({ ...wf, id }, sheetRow));
     return { id, revision: queue.revision(id) };
-  }, [queue]);
+  }, [queue, current]);
 
   /** A run was refused for its revision: a revision at which the row holds this definition, if there is one to run against. */
   const revisionForRun = useCallback((wf: Workflow, id: string) => queue.revisionForRun({ ...wf, id }), [queue]);
@@ -619,9 +623,8 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   /** Names the tab that is in a live room with someone else in it, or none. */
   const setShared = useCallback((id: string | null) => queue.setShared(id), [queue]);
 
-  useMcpRevisionPoller({
-    activeId: workflows[activeIndex]?.id, enabled: restored && !scopeChanging, queue, current, adopt,
-  });
+  // In a chat, a paid run's review checks the revision of its tab in the same store.
+  useEffect(() => getMcpRuntime()?.readTabRevisions(id => queue.revision(id)), [queue]);
 
   const masked = editorMode && scopeChanging;
   return {

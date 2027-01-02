@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.in_shell import left_out_in_a_shell
 
 
 def _path_list(value: Any, name: str) -> list[str]:
@@ -56,6 +57,7 @@ def _validate_files(paths: list[str], name: str) -> bool | str:
     return True
 
 
+@left_out_in_a_shell(True)
 def _validate_kallisto_index(value: Any) -> bool | str:
     """Check the readable binary prefix Kallisto 0.52.0 requires before quant."""
     try:
@@ -99,6 +101,7 @@ def _validate_kallisto_index(value: Any) -> bool | str:
     return True
 
 
+@left_out_in_a_shell(True)
 def _validate_kallisto_index_end(index: Path, kmer: int) -> bool | str:
     """Follow the parts of an index `kallisto index` has just written to the last one.
 
@@ -481,44 +484,51 @@ class KallistoQuantNode(_KallistoCommandNode):
             command.extend(paired_reads)
         return command
 
-    async def run(self, **kwargs: Any) -> Any:
-        result = await super().run(**kwargs)
-        output_dir = Path(result[0]).parent
-        required = {
-            self.ABUNDANCE_FILENAME: output_dir / self.ABUNDANCE_FILENAME,
-            self.RUN_INFO_FILENAME: output_dir / self.RUN_INFO_FILENAME,
-            self.REPORT_FILENAME: output_dir / self.REPORT_FILENAME,
-        }
-        invalid = [name for name, path in required.items() if not path.is_file() or path.stat().st_size == 0]
-
-        abundance = required[self.ABUNDANCE_FILENAME]
-        if self.ABUNDANCE_FILENAME not in invalid:
+    @classmethod
+    @left_out_in_a_shell([])
+    def _misread(cls, written: list[Path]) -> list[str]:
+        """What is wrong with the contents of the files *written*."""
+        invalid = []
+        abundance = next((path for path in written if path.name == cls.ABUNDANCE_FILENAME), None)
+        if abundance is not None:
             try:
                 with abundance.open(encoding="utf-8") as handle:
                     header = handle.readline().rstrip("\r\n").split("\t")
             except (OSError, UnicodeError) as exc:
-                invalid.append(f"{self.ABUNDANCE_FILENAME} ({exc})")
+                invalid.append(f"{cls.ABUNDANCE_FILENAME} ({exc})")
             else:
-                if tuple(header) != self.ABUNDANCE_COLUMNS:
-                    invalid.append(f"{self.ABUNDANCE_FILENAME} (unexpected columns)")
+                if tuple(header) != cls.ABUNDANCE_COLUMNS:
+                    invalid.append(f"{cls.ABUNDANCE_FILENAME} (unexpected columns)")
 
-        run_info = required[self.RUN_INFO_FILENAME]
-        if self.RUN_INFO_FILENAME not in invalid:
+        run_info = next((path for path in written if path.name == cls.RUN_INFO_FILENAME), None)
+        if run_info is not None:
             try:
                 info = json.loads(run_info.read_text(encoding="utf-8"))
             except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-                invalid.append(f"{self.RUN_INFO_FILENAME} ({exc})")
+                invalid.append(f"{cls.RUN_INFO_FILENAME} ({exc})")
             else:
                 if not isinstance(info, dict):
-                    invalid.append(f"{self.RUN_INFO_FILENAME} (expected a JSON object)")
-                elif info.get("kallisto_version") != self.VERSION:
-                    invalid.append(f"{self.RUN_INFO_FILENAME} (unexpected kallisto_version)")
+                    invalid.append(f"{cls.RUN_INFO_FILENAME} (expected a JSON object)")
+                elif info.get("kallisto_version") != cls.VERSION:
+                    invalid.append(f"{cls.RUN_INFO_FILENAME} (unexpected kallisto_version)")
                 elif info.get("index_version") != KallistoIndexNode.INDEX_VERSION:
-                    invalid.append(f"{self.RUN_INFO_FILENAME} (unexpected index_version)")
+                    invalid.append(f"{cls.RUN_INFO_FILENAME} (unexpected index_version)")
+        return invalid
 
-        hdf5 = output_dir / self.HDF5_FILENAME
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        output_dir = outputs[0].parent
+        required = {
+            cls.ABUNDANCE_FILENAME: output_dir / cls.ABUNDANCE_FILENAME,
+            cls.RUN_INFO_FILENAME: output_dir / cls.RUN_INFO_FILENAME,
+            cls.REPORT_FILENAME: output_dir / cls.REPORT_FILENAME,
+        }
+        invalid = [name for name, path in required.items() if not path.is_file() or path.stat().st_size == 0]
+
+        invalid += cls._misread([path for name, path in required.items() if name not in invalid])
+
+        hdf5 = output_dir / cls.HDF5_FILENAME
         if hdf5.exists() and (not hdf5.is_file() or hdf5.stat().st_size == 0):
-            invalid.append(self.HDF5_FILENAME)
+            invalid.append(cls.HDF5_FILENAME)
         if invalid:
             raise RuntimeError(f"Kallisto quant output contract failed: {', '.join(invalid)}")
-        return result

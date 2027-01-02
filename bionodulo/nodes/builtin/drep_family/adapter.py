@@ -5,6 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
+from bionodulo.nodes.command_node import only_runs_its_command
 
 class DrepCompareNode(CommandNode):
     """Compare genome FASTA files with dRep."""
@@ -183,6 +184,7 @@ class DrepCompareNode(CommandNode):
         names = {filename: output.lower() for output, (_source, filename) in cls.OUTPUTS.items()}
         return {names.get(path.name, path.name): path for path in planned_paths}
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         result = await super().run(**kwargs)
         if not isinstance(result, tuple):

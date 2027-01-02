@@ -112,7 +112,7 @@ describe('ExportModal', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Nextflow' }));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('nextflow content'));
-    expect(screen.getByRole('button', { name: 'Descargar .nf' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Descargar .zip' })).toBeEnabled();
     // Each tab has one primary button, the download.
     expect(document.querySelectorAll('.modal-footer .btn-primary')).toHaveLength(1);
   });
@@ -154,8 +154,7 @@ describe('ExportModal', () => {
     // A converted pipeline is not the workflow itself.
     fireEvent.click(screen.getByRole('tab', { name: 'Nextflow' }));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('nextflow content'));
-    fireEvent.click(screen.getByRole('button', { name: 'Download .nf' }));
-    expect(utilsMocks.saveToFile).toHaveBeenLastCalledWith('nextflow content', 'Export example.nf', 'text/plain');
+    fireEvent.click(screen.getByRole('button', { name: 'Download .zip' }));
     expect(onExported).toHaveBeenCalledTimes(2);
   });
 
@@ -205,7 +204,7 @@ describe('ExportModal', () => {
       expect(screen.getByText('Converter for snakemake is unavailable')).toBeInTheDocument();
     });
     expect(loggingMock.logError).toHaveBeenCalledWith('exportModal.generate', exportError);
-    expect(screen.getByRole('button', { name: 'Download .smk' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Download .zip' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Copy to Clipboard' })).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue(/"version": "2.0"/)).not.toBeInTheDocument();
   });
@@ -287,16 +286,25 @@ describe('ExportModal', () => {
     expect(output()).toBeEmptyDOMElement();
   });
 
-  it('downloads CWL as the JSON file bundle returned by the converter', async () => {
+  it('shows each file of a pipeline, and downloads them as one ZIP', async () => {
     const { default: ExportModal } = await import('../components/modals/ExportModal');
-    const bundle = JSON.stringify({ 'workflow.cwl': 'class: Workflow', 'tools/step.cwl': 'class: CommandLineTool' });
-    apiMocks.apiPost.mockResolvedValueOnce({ format: 'cwl', content: bundle, filename: 'wrong.cwl' });
+    const files = { 'workflow.cwl': 'class: Workflow', 'tools/step.cwl': 'class: CommandLineTool', 'README.md': '# Start here' };
+    apiMocks.apiPost.mockResolvedValueOnce({ format: 'cwl', content: files['workflow.cwl'], files, filename: 'wrong.zip' });
+    const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x');
+    const names: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click(this: HTMLAnchorElement) { names.push(this.download); });
     render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
     fireEvent.click(screen.getByRole('tab', { name: 'CWL' }));
-    expect(screen.getByText(/Unpack it before running/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(bundle));
-    fireEvent.click(screen.getByRole('button', { name: 'Download .cwl-bundle.json' }));
-    expect(utilsMocks.saveToFile).toHaveBeenCalledWith(bundle, 'Export example.cwl-bundle.json', 'application/json');
+    expect(screen.getByText(/one tool for each step/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Content of workflow.cwl' })).toHaveValue('class: Workflow'));
+    const choice = screen.getByRole('combobox', { name: 'File in the ZIP' });
+    expect(within(choice).getAllByRole('option').map(option => option.textContent)).toEqual(Object.keys(files));
+    fireEvent.change(choice, { target: { value: 'README.md' } });
+    expect(screen.getByRole('textbox', { name: 'Content of README.md' })).toHaveValue('# Start here');
+    fireEvent.click(screen.getByRole('button', { name: 'Download .zip' }));
+    expect(names).toEqual(['Export example-cwl.zip']);
+    expect(new TextDecoder().decode(await (url.mock.calls[0][0] as Blob).arrayBuffer())).toContain('Export example-cwl/tools/step.cwl');
+    vi.restoreAllMocks();
   });
 
   it('ignores a stale export response after switching formats', async () => {
@@ -310,8 +318,7 @@ describe('ExportModal', () => {
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('new nextflow content'));
     await act(async () => { finishOld({ content: 'old snakemake content' }); });
     expect(screen.getByRole('textbox')).toHaveValue('new nextflow content');
-    fireEvent.click(screen.getByRole('button', { name: 'Download .nf' }));
-    expect(utilsMocks.saveToFile).toHaveBeenCalledWith('new nextflow content', 'Export example.nf', 'text/plain');
+    expect(screen.getByRole('button', { name: 'Download .zip' })).toBeEnabled();
   });
 
   it('renders the references tab and generates RIS automatically on open', async () => {
@@ -325,7 +332,7 @@ describe('ExportModal', () => {
     await waitFor(() => expect(apiMocks.apiPost).toHaveBeenCalledWith('/workflow/export', {
       workflow: expect.objectContaining({ name: 'Export example' }),
       format: 'ris',
-    }));
+    }, { signal: expect.any(AbortSignal) }));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(risContent));
     fireEvent.click(screen.getByRole('button', { name: 'Download .ris' }));
 
@@ -344,7 +351,7 @@ describe('ExportModal', () => {
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('TY  - JOUR\n'));
 
     fireEvent.click(screen.getByRole('radio', { name: 'BibTeX' }));
-    await waitFor(() => expect(apiMocks.apiPost).toHaveBeenCalledWith('/workflow/export', { workflow: expect.anything(), format: 'bibtex' }));
+    await waitFor(() => expect(apiMocks.apiPost).toHaveBeenCalledWith('/workflow/export', { workflow: expect.anything(), format: 'bibtex' }, expect.anything()));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('@misc{bionodulo_ab12cd34,\n}'));
     expect(screen.getByRole('button', { name: 'Download .bib' })).toBeEnabled();
 

@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDefaultStore } from 'jotai';
 import AIWorkflowModal from '../components/modals/AIWorkflowModal';
@@ -9,10 +10,10 @@ import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import type { Workflow } from '../types';
 import { browserStorageKey, resolveBrowserStorageScope } from '../utils/browserStorageScope';
 
-// Whoever writes to the hosted model reads first where the message goes.
+// Whoever writes to the hosted model can read, at the end of the message field,
+// where the message goes: an "i" whose text is its description and its tooltip.
 
 const page = vi.hoisted(() => ({
-  runtime: undefined as unknown,
   openExternal: vi.fn(),
   /** What the settings store says: whether it is the backend's copy, and its values. */
   known: true,
@@ -20,7 +21,6 @@ const page = vi.hoisted(() => ({
   settings: {} as Record<string, string>,
 }));
 
-vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => page.runtime }));
 vi.mock('../api/aiChat', () => ({ streamAIChat: vi.fn(async () => undefined) }));
 vi.mock('../api/client', async importOriginal => ({
   ...await importOriginal<typeof import('../api/client')>(),
@@ -43,6 +43,8 @@ vi.mock('../settings/store', async importOriginal => {
 const WORKFLOW = { id: 'wf-1', version: '2.0', app: 'bionodulo', name: 'Counts', description: '', nodes: [], edges: [], outputs: {} } as Workflow;
 const ADDRESS = 'https://bionodulo.com/legal/privacy#ai-services';
 const FIRMS = /nvidia|openrouter|groq|9router/i;
+/** The owner's sentence. */
+const SENTENCE = 'This assistant sends your messages, your workflow, attached files and the files and logs it reads to third-party AI providers on free tiers. Their terms may allow them to use this to improve their models. Do not send personal or confidential data.';
 
 function setConfig(config: CloudConfig | null) {
   getDefaultStore().set(cloudConfigAtom, config);
@@ -52,15 +54,18 @@ const cloudEditor = () => setConfig({ editorMode: true, user: { id: 'user-a' }, 
 const desktop = () => setConfig({ editorMode: false } as CloudConfig);
 
 const open = () => render(<AIWorkflowModal workflow={WORKFLOW} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
-const noteIn = (root: HTMLElement) => root.querySelector<HTMLAnchorElement>(`a[href='${ADDRESS}']`)?.closest('p') ?? null;
+const noteIn = (root: HTMLElement) => root.querySelector<HTMLAnchorElement>(`a[href='${ADDRESS}']`);
 const note = () => noteIn(document.body);
 const field = () => screen.getByPlaceholderText(/Ask about workflows|Pregunta sobre flujos/);
+const tooltip = () => screen.queryByRole('tooltip');
+/** What a screen reader reads after the link's name. */
+const described = () => document.getElementById(note()!.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
 
 beforeEach(async () => {
   localStorage.clear();
-  Object.assign(page, { runtime: undefined, known: true, editorMode: false, settings: {} });
+  Object.assign(page, { known: true, editorMode: false, settings: {} });
   page.openExternal.mockReset();
-  vi.mocked(streamAIChat).mockClear();
+  vi.mocked(streamAIChat).mockReset();
   Element.prototype.scrollIntoView = vi.fn();
   getDefaultStore().set(cloudInviteSessionAtom, null);
   desktop();
@@ -72,44 +77,117 @@ afterEach(async () => {
   await setLanguage('en');
 });
 
-describe('the note beside the assistant\'s input field', () => {
+describe('the "i" in the message field', () => {
+  it('stands inside the field\'s box as a link named for the page, described by the owner\'s sentence', () => {
+    cloudEditor();
+    open();
+    expect(screen.getByRole('link', { name: 'What is sent' })).toBe(note());
+    expect(note()).toHaveAccessibleDescription(SENTENCE);
+    expect(note()!.parentElement).toBe(field().parentElement);
+    expect(note()!.parentElement).toHaveClass('ai-input-box', 'has-note');
+    // No paragraph above the field, and nothing shown until it is asked for.
+    expect(tooltip()).toBeNull();
+    expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
+    expect(screen.getByText(SENTENCE)).not.toBeVisible();
+  });
+
   it('says where a message goes, what is sent, what may happen to it, and what not to send', () => {
     cloudEditor();
     open();
-    const text = note()!.textContent!;
     for (const words of [
       /third-party AI providers/, /free tiers/, /messages/, /workflow/, /attached files/, /logs/,
       /improve their models/, /Do not send personal or confidential data/,
-    ]) expect(text).toMatch(words);
-    expect(text).not.toMatch(FIRMS);
-    // Beside the field: in the same footer, and no click away.
-    expect(note()!.parentElement).toContainElement(field());
+    ]) expect(described()).toMatch(words);
+    expect(described()).not.toMatch(FIRMS);
   });
 
-  it('leads to the part of the privacy page about the AI services', () => {
+  it.each([
+    ['the pointer', () => fireEvent.mouseEnter(note()!), () => fireEvent.mouseLeave(note()!)],
+    ['the keyboard\'s focus', () => act(() => note()!.focus()), () => act(() => note()!.blur())],
+  ])('shows the sentence as a tooltip under %s, and takes it away again', (_what, enter, leave) => {
     cloudEditor();
     open();
-    const link = within(note()!).getByRole('link');
-    expect(link).toHaveAttribute('href', ADDRESS);
-    fireEvent.click(link);
-    expect(page.openExternal).toHaveBeenCalledWith(ADDRESS);
+    enter();
+    expect(tooltip()!.textContent).toBe(SENTENCE);
+    // Outside the drawer, so that the drawer's edge cannot cut it.
+    expect(tooltip()!.parentElement).toBe(document.body);
+    leave();
+    expect(tooltip()).toBeNull();
+  });
+
+  it('shows it also with tooltips turned off: it is the one notice of where data goes', () => {
+    page.settings = { 'bionodulo.tooltipsEnabled': false as unknown as string };
+    cloudEditor();
+    open();
+    fireEvent.mouseEnter(note()!);
+    expect(tooltip()).toHaveTextContent(SENTENCE);
+  });
+
+  it('takes the tooltip away on Escape and leaves the drawer open; the next Escape is the drawer\'s', () => {
+    cloudEditor();
+    const dock = vi.fn();
+    render(<div onKeyDown={event => { if (!event.defaultPrevented) dock(event.key); }}>
+      <AIWorkflowModal workflow={WORKFLOW} onClose={() => undefined} onApplyWorkflow={() => undefined} />
+    </div>);
+    // Under the pointer while the focus is in the field, and with the focus on it.
+    act(() => field().focus());
+    fireEvent.mouseEnter(note()!);
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    expect(tooltip()).toBeNull();
+    expect(dock).not.toHaveBeenCalled();
+    act(() => note()!.focus());
+    fireEvent.keyDown(note()!, { key: 'Escape' });
+    expect(tooltip()).toBeNull();
+    expect(dock).not.toHaveBeenCalled();
+    fireEvent.keyDown(note()!, { key: 'Escape' });
+    expect(dock).toHaveBeenCalledWith('Escape');
+  });
+
+  it('opens the part of the privacy page about the AI services on a click and on Enter', async () => {
+    cloudEditor();
+    open();
+    expect(note()).toHaveAttribute('href', ADDRESS);
+    fireEvent.click(note()!);
+    expect(page.openExternal).toHaveBeenLastCalledWith(ADDRESS);
+    act(() => note()!.focus());
+    await userEvent.setup().keyboard('{Enter}');
+    expect(page.openExternal).toHaveBeenCalledTimes(2);
   });
 
   it('informs and does not block: the first message is sent as before', async () => {
     cloudEditor();
     open();
-    expect(within(note()!).queryByRole('checkbox')).toBeNull();
-    expect(within(note()!).queryByRole('button')).toBeNull();
     fireEvent.change(field(), { target: { value: 'What is missing?' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
     expect(streamAIChat).toHaveBeenCalledOnce();
   });
 
-  it('stands in the large window too', async () => {
+  it('stays while the field is disabled, and is still read and followed', async () => {
+    cloudEditor();
+    vi.mocked(streamAIChat).mockImplementationOnce(() => new Promise<void>(() => undefined));
+    open();
+    fireEvent.change(field(), { target: { value: 'Wait' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+    expect(field()).toBeDisabled();
+    expect(note()).toBeVisible();
+    fireEvent.mouseEnter(note()!);
+    expect(tooltip()).toHaveTextContent(SENTENCE);
+    fireEvent.click(note()!);
+    expect(page.openExternal).toHaveBeenCalledWith(ADDRESS);
+  });
+
+  it('stands in the large window too, where Escape takes the tooltip and keeps the window', async () => {
     cloudEditor();
     open();
     await act(async () => { fireEvent.click(screen.getByTitle('Open in window')); });
-    expect(noteIn(screen.getByRole('dialog'))).toHaveTextContent(/third-party AI providers/);
+    const link = noteIn(screen.getByRole('dialog'))!;
+    expect(link).toHaveAccessibleDescription(SENTENCE);
+    act(() => link.focus());
+    fireEvent.keyDown(link, { key: 'Escape' });
+    expect(tooltip()).toBeNull();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.keyDown(link, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('is there for a person who has old chats', () => {
@@ -119,37 +197,40 @@ describe('the note beside the assistant\'s input field', () => {
     ] }]));
     open();
     expect(screen.getByText('An old question')).toBeInTheDocument();
-    expect(note()).toHaveTextContent(/improve their models/);
+    expect(described()).toMatch(/improve their models/);
   });
 
   it('is there in Spanish', async () => {
     await setLanguage('es');
     cloudEditor();
     open();
-    await waitFor(() => expect(note()).toHaveTextContent(/proveedores de IA externos/));
-    expect(note()).toHaveTextContent(/planes gratuitos/);
-    expect(note()).toHaveTextContent(/mejorar sus modelos/);
-    expect(note()).toHaveTextContent(/No envíes datos personales ni confidenciales/);
-    expect(note()!.textContent).not.toMatch(FIRMS);
-    expect(within(note()!).getByRole('link')).toHaveAttribute('href', ADDRESS);
+    await waitFor(() => expect(described()).toMatch(/proveedores de IA externos/));
+    expect(note()).toHaveAttribute('aria-label', 'Qué se envía');
+    expect(described()).toMatch(/planes gratuitos/);
+    expect(described()).toMatch(/mejorar sus modelos/);
+    expect(described()).toMatch(/No envíes datos personales ni confidenciales/);
+    expect(described()).not.toMatch(FIRMS);
+    fireEvent.mouseEnter(note()!);
+    expect(tooltip()!.textContent).toBe(described());
   });
 });
 
-describe('when the note may be left out', () => {
+describe('when the "i" may be left out', () => {
   it('in the desktop app without a key it is there, and says when it counts', () => {
     open();
-    expect(note()).toHaveTextContent(/^Without a key of your own/);
+    expect(described()).toMatch(/^Without a key of your own/);
   });
 
   it.each([
     ['a key of one\'s own', { 'bionodulo.llm.apiKey': '***' }],
     ['an address of one\'s own', { 'bionodulo.llm.baseUrl': 'http://localhost:11434/v1' }],
     ['a LiteLLM proxy', { 'bionodulo.llm.provider': 'litellm' }],
-  ])('in the desktop app with %s it is not', (_what, settings) => {
+  ])('in the desktop app with %s it is not, and the field keeps no room for it', (_what, settings) => {
     page.settings = settings;
     open();
     expect(field()).toBeInTheDocument();
     expect(note()).toBeNull();
+    expect(field().parentElement).not.toHaveClass('has-note');
   });
 
   it.each([
@@ -172,20 +253,12 @@ describe('when the note may be left out', () => {
     page.settings = { 'bionodulo.llm.apiKey': '***', 'bionodulo.llm.baseUrl': 'http://localhost:11434/v1' };
     cloudEditor();
     const view = open();
-    expect(note()).toHaveTextContent(/^This assistant sends/);
+    expect(described()).toMatch(/^This assistant sends/);
     view.unmount();
     // Before the configuration has arrived, the build says so.
     setConfig(null);
     page.editorMode = true;
     open();
-    expect(note()).toHaveTextContent(/^This assistant sends/);
-  });
-
-  it('an MCP host answers with its own AI, so it has none', () => {
-    page.runtime = { sendMessage: vi.fn() };
-    cloudEditor();
-    open();
-    expect(screen.getByPlaceholderText('Ask your host AI about this workflow...')).toBeInTheDocument();
-    expect(note()).toBeNull();
+    expect(described()).toMatch(/^This assistant sends/);
   });
 });

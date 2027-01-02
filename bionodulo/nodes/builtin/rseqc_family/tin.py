@@ -177,11 +177,9 @@ class RSeQCTINNode(RSeQCCommandNode):
             command.append("-s")
         return command
 
-    async def run(self, **kwargs: Any) -> tuple[str]:
-        result = await super().run(**kwargs)
-        output_dir = Path(result[0])
-        bams = self.path_list(kwargs["input"])
-        missing = [name for name in self.__class__._source_output_names(bams) if not (output_dir / name).is_file()]
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        bams = cls.path_list(inputs["input"])
+        missing = [name for name in cls._source_output_names(bams) if not (outputs[0] / name).is_file()]
         if missing:
             raise RuntimeError(f"tin.py did not create expected output(s): {', '.join(missing)}")
-        return result

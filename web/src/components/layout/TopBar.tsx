@@ -119,7 +119,8 @@ function AIButton() {
   const name = withShortcut(t(mark ? AI_BUTTON_LABEL_KEYS[mark] : 'topbar.aiAssistant'), command.shortcut);
   const label = waiting ? `${name}. ${t('panels.waitingHint')}` : name;
   // A guest of someone else's host has no assistant: it runs on the host's machine.
-  if (hostGuest) return null;
+  // In ChatGPT or Claude the conversation around the editor is the assistant.
+  if (hostGuest || getMcpRuntime()) return null;
   return (
     <button
       className={`btn btn-ai btn-sm${waiting ? ' is-waiting' : ''}`}

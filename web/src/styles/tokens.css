@@ -36,6 +36,10 @@
      light palette here and every dark one under :root.dark. */
   --bypass: #7c3aed;
   --bypass-contrast: #ffffff;
+  /* What an AI did: the violet of the assistant's button (.btn-ai), at its
+     deeper tone, on which the text keeps 4.5:1 in every palette. */
+  --ai: #9333ea;
+  --ai-contrast: #ffffff;
   /* Stacking order of the surfaces that float over the editor. Dialogs ladder
      up from --z-modal, one step per dialog opened above another. Menus and
      tooltips sit above every dialog: one is always opened from the surface

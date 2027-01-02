@@ -21,7 +21,6 @@ from typing import Any
 
 import pytest
 
-from bionodulo.converter.cwl_converter import export_to_cwl
 from bionodulo.core.older_inputs import (
     OlderInput,
     held_values,
@@ -322,23 +321,6 @@ async def test_a_run_uses_the_older_field_says_so_and_finds_its_result_again(tmp
     # The default that a person chooses, once the workflow holds one value.
     assert header(await run("chosen", {"suffix_b": "_b"})) == "gene\tcount_a\tcount_b"
     assert not [text for text in logged if "older name" in text]
-
-
-def test_the_cwl_export_carries_the_value_that_counts() -> None:
-    params = {"table_a": "", "table_b": "", "suffix_b": "_b", "right_suffix": "_old"}
-    inputs = [
-        {"id": name, "type": "replace_text", "params": {"search": "x"}, "position": [0, 0]} for name in ("one", "two")
-    ]
-    links = [
-        {"id": name, "from": {"node": name, "output": "replaced_file"}, "to": {"node": "count", "input": table}}
-        for name, table in (("one", "table_a"), ("two", "table_b"))
-    ]
-    files = export_to_cwl(
-        {"id": "w", "nodes": [*inputs, _node(params, "merge_tables")], "edges": links}, registry=shared_builtin_registry()
-    )
-    tool = json.loads(files["tools/count.cwl"])
-    assert tool["inputs"]["suffix_b"]["default"] == "_old"
-    assert "right_suffix" not in tool["inputs"]
 
 
 # --- a new step

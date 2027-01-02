@@ -4,11 +4,12 @@ from __future__ import annotations
 import asyncio
 import codecs
 import mimetypes
+import time
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from bionodulo.api.app_state import AppState
 from bionodulo.api.deps import State
@@ -36,6 +37,14 @@ _SHOWN_BY_ITS_TYPE = frozenset(
 )
 _SNIFFED_BYTES = 8192
 
+# A picture up to this size is read before its length is told. A run writes its
+# workflow into its PNG files when it ends, the moment the editor asks for them:
+# the length of the file before does not fit the one after, and the browser
+# throws such a picture away.
+_READ_WHOLE_BYTES = 32 * 1024 * 1024
+# Waits between the attempts to open one, in seconds.
+_OPEN_WAITS = (0.02, 0.05, 0.1)
+
 
 def _is_text(path: Path) -> bool:
     """Whether the first bytes of the file are UTF-8 text."""
@@ -58,6 +67,21 @@ def _media_type(path: Path) -> str:
     if _is_text(path):
         return "text/plain"
     return guessed if guessed and encoding is None else "application/octet-stream"
+
+
+def _whole_picture(path: Path) -> bytes | None:
+    """The picture as it was at one moment, or None when it is too large to hold."""
+    for wait in (*_OPEN_WAITS, None):
+        try:
+            with path.open("rb") as handle:
+                content = handle.read(_READ_WHOLE_BYTES + 1)
+            return content if len(content) <= _READ_WHOLE_BYTES else None
+        except PermissionError:
+            # Windows refuses in the moment in which another file takes its place.
+            if wait is None:
+                raise
+            time.sleep(wait)
+    return None
 
 
 def _preview_root(state: AppState) -> Path | None:
@@ -135,7 +159,13 @@ async def get_preview(state: State, run_id: str, node_id: str, path: str = "") -
     if media_type != "application/pdf":
         headers["Content-Security-Policy"] = SANDBOX_POLICY
     # The address ends in the id of the step: without its name a file saved from a tab is called like the step.
-    return FileResponse(
+    answer = FileResponse(
         str(file_path), media_type=media_type, headers=headers,
         filename=file_path.name, content_disposition_type="inline",
     )
+    if media_type.startswith("image/"):
+        picture = await asyncio.to_thread(_whole_picture, file_path)
+        if picture is not None:
+            headers["Content-Disposition"] = answer.headers["content-disposition"]
+            return Response(picture, media_type=media_type, headers=headers)
+    return answer

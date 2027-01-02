@@ -1,8 +1,9 @@
 #!/usr/bin/env python
 """Round-trip fidelity harness: export a workflow, re-import it, score it.
 
-Implements dossier section 5.3. For each export target (Snakemake, Nextflow,
-CWL, Galaxy) and each bundled template, the harness computes:
+Implements dossier section 5.3. Each bundled template is exported whole, as the
+export dialog does it, and its main file is imported again. For each target
+(Snakemake, Nextflow, CWL, Galaxy) the harness computes:
 
 * ``s_nodes``   node-count preservation ratio
 * ``s_edges``   exact endpoint/port set Jaccard similarity
@@ -13,11 +14,15 @@ CWL, Galaxy) and each bundled template, the harness computes:
 * ``f_target``  geometric mean of the above (any zero component drags the
                product to zero, preventing compensation)
 
-plus a categorical loss ledger per target (nodes/edges/params lost) and an
+plus a categorical loss ledger per target (nodes/edges/types lost) and an
 idempotence check (a second export of the round-tripped workflow). The
 annotation and provenance components are measured when present and null
-otherwise. Unsupported computation counts as failure, never a pruned graph.
+otherwise. A template that cannot be exported or imported scores zero.
 The re-export check records success, not byte equality or engine execution.
+
+A score a little below one is no loss of a step: the export gives a file of the
+person its name in the pipeline, and leaves out what the editor fills in from
+the catalogue (``node_info``).
 
 Usage:
     python scripts/roundtrip_fidelity.py                     # all templates
@@ -30,61 +35,44 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import shutil
 import tempfile
+from functools import cache
 from pathlib import Path
 from typing import Any, Callable
 
-from bionodulo.converter import (
-    export_to_cwl,
-    export_to_galaxy,
-    export_to_nextflow,
-    export_to_snakemake,
-    import_from_cwl,
-    import_from_galaxy,
-    import_from_nextflow,
-    import_from_snakemake,
-)
+from bionodulo.converter import import_from_cwl, import_from_galaxy, import_from_nextflow, import_from_snakemake
+from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.workflow.export import export_pipeline
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = REPO_ROOT / "templates"
 DEFAULT_OUTPUT = REPO_ROOT / "reports" / "roundtrip_fidelity"
 
-def _export_cwl(workflow: dict[str, Any]) -> Any:
-    return export_to_cwl(workflow)
+
+@cache
+def _registry() -> NodeRegistry:
+    return NodeRegistry.create_isolated()
 
 
-def _import_cwl(exported: Any, workdir: Path) -> dict[str, Any]:
-    if not isinstance(exported, dict):
-        raise TypeError("CWL export must be a dict of files")
-    for relative_path, content in exported.items():
-        target = workdir / relative_path
-        target.parent.mkdir(parents=True, exist_ok=True)
+def _exporter(fmt: str) -> Callable[[dict[str, Any]], dict[str, str]]:
+    return lambda workflow: export_pipeline(workflow, fmt, _registry())
+
+
+def _import_cwl(content: str) -> dict[str, Any]:
+    with tempfile.TemporaryDirectory(prefix="fidelity-cwl-") as workdir:
+        target = Path(workdir) / "workflow.cwl"
         target.write_text(content, encoding="utf-8")
-    return import_from_cwl(workdir / "workflow.cwl")
+        return import_from_cwl(target)
 
 
-TARGETS: dict[str, dict[str, Any]] = {
-    "snakemake": {
-        "export": export_to_snakemake,
-        "import": lambda exported, _workdir: import_from_snakemake(exported),
-    },
-    "nextflow": {
-        "export": export_to_nextflow,
-        "import": lambda exported, _workdir: import_from_nextflow(exported),
-    },
-    "galaxy": {
-        "export": export_to_galaxy,
-        "import": lambda exported, _workdir: import_from_galaxy(exported),
-    },
-    "cwl": {"export": _export_cwl, "import": _import_cwl},
+# What each target makes of a workflow, and what reads the first of its files again.
+TARGETS: dict[str, dict[str, Callable[..., Any]]] = {
+    "snakemake": {"export": _exporter("snakemake"), "import": import_from_snakemake},
+    "nextflow": {"export": _exporter("nextflow"), "import": import_from_nextflow},
+    "galaxy": {"export": _exporter("galaxy"), "import": import_from_galaxy},
+    "cwl": {"export": _exporter("cwl"), "import": _import_cwl},
 }
-
-# Templates whose exportable subgraph is smaller than this are scaffolds:
-# their round-trip score is trivially 1.0 and hides real fidelity, so they
-# are flagged and excluded from the "meaningful" mean.
-MIN_NODES_FOR_SCORING = 3
 
 
 def _nodes(workflow: dict[str, Any]) -> list[dict[str, Any]]:
@@ -188,26 +176,6 @@ def score_roundtrip(original: dict[str, Any], roundtripped: dict[str, Any]) -> d
     return components
 
 
-def _exportable_subgraph(workflow: dict[str, Any], export: Callable[..., str]) -> tuple[dict[str, Any], list[str]]:
-    """Exclude decorative notes only; unsupported computation is a failure."""
-    current = json.loads(json.dumps(workflow))
-    nodes = _nodes(current)
-    current["nodes"] = [node for node in nodes if node.get("type") != "note"]
-    kept = {node["id"] for node in current["nodes"]}
-    current["edges"] = [edge for edge in _edges(current) if _edge_nodes(edge) <= kept]
-    return current, ["note"] if any(node.get("type") == "note" for node in nodes) else []
-
-
-def _edge_nodes(edge: Any) -> set[str]:
-    if not isinstance(edge, dict):
-        return set()
-    source = edge.get("from") if isinstance(edge.get("from"), dict) else None
-    target = edge.get("to") if isinstance(edge.get("to"), dict) else None
-    if source and target:
-        return {source.get("node", ""), target.get("node", "")}
-    return {edge_source(edge), edge_target(edge)}
-
-
 def evaluate_template(template_path: Path) -> dict[str, Any]:
     workflow = json.loads(template_path.read_text(encoding="utf-8"))
     results: dict[str, Any] = {
@@ -217,28 +185,19 @@ def evaluate_template(template_path: Path) -> dict[str, Any]:
     }
     for target, adapter in TARGETS.items():
         export, import_ = adapter["export"], adapter["import"]
-        workdir = None
         try:
-            comparable, excluded = _exportable_subgraph(workflow, export)
-            exported = export(comparable)
-            workdir = Path(tempfile.mkdtemp(prefix=f"fidelity-{template_path.stem}-{target}-"))
-            roundtripped = import_(exported, workdir)  # noqa: F841 workdir used by adapter
+            roundtripped = import_(next(iter(export(workflow).values())))
             # Idempotence: exporting the round-tripped workflow must succeed.
             try:
                 export(roundtripped)
                 idempotent = True
             except Exception:  # noqa: BLE001 - harness reports, never crashes
                 idempotent = False
-            scoring = score_roundtrip(comparable, roundtripped)
+            scoring = score_roundtrip(workflow, roundtripped)
             scoring["idempotent"] = idempotent
-            scoring["excluded_node_types"] = excluded
-            scoring["scaffold"] = len(_nodes(comparable)) < MIN_NODES_FOR_SCORING
             results["targets"][target] = scoring
         except Exception as error:  # noqa: BLE001 - harness reports, never crashes
-            results["targets"][target] = {"error": f"{type(error).__name__}: {error}", "f_target": 0.0, "unsupported_computation_counted_as_failure": True}
-        finally:
-            if workdir is not None:
-                shutil.rmtree(workdir, ignore_errors=True)
+            results["targets"][target] = {"error": f"{type(error).__name__}: {error}", "f_target": 0.0}
     return results
 
 
@@ -250,7 +209,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"Templates: {report['template_count']}  ",
         "Metric: f_target is the geometric mean of measured node, edge, parameter,",
         "label, annotation and provenance preservation. Missing annotations are unmeasured.",
-        "Unsupported computational nodes score zero; only decorative notes are excluded.",
+        "A template that cannot be exported or imported again scores zero.",
         "This measures serialization, not execution in an external workflow engine.",
         "",
         "| Template | " + " | ".join(TARGETS) + " |",
@@ -317,22 +276,9 @@ def main() -> int:
             for t in report["templates"]
             if t["targets"].get(target, {}).get("f_target") is not None
         ]
-        meaningful = [entry for entry in scored if "error" not in entry and not entry.get("scaffold")]
-        if scored:
-            mean = round(sum(e["f_target"] for e in scored) / len(scored), 4)
-            meaningful_mean = (
-                round(sum(e["f_target"] for e in meaningful) / len(meaningful), 4)
-                if meaningful
-                else None
-            )
-            print(
-                f"  {target}: mean f_target = {mean} over {len(scored)} templates"
-                f" (meaningful, >= {MIN_NODES_FOR_SCORING} exportable nodes:"
-                f" {meaningful_mean} over {len(meaningful)})"
-            )
-        else:
-            errors = sum(1 for t in report["templates"] if "error" in t["targets"].get(target, {}))
-            print(f"  {target}: no scores ({errors} templates errored)")
+        errors = sum("error" in entry for entry in scored)
+        mean = round(sum(entry["f_target"] for entry in scored) / len(scored), 4) if scored else None
+        print(f"  {target}: mean f_target = {mean} over {len(scored)} templates ({errors} failed)")
     return 0
 
 

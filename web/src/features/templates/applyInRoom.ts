@@ -1,8 +1,9 @@
 // Applying the assistant's proposal to a workflow that is open in a shared
-// session. The proposal is a whole workflow, made from the workflow as it was
-// when the message was sent, and the others in the session work on while the
-// model does. So what the proposal changed since then is worked into the
-// workflow as it is now, and only that goes to the room. Where both changed
+// session, or that changed since the message was sent. The proposal is a whole
+// workflow, made from the workflow as it was then, and the others work on while
+// the model does: in the session, or elsewhere (followSaved.ts). So what the
+// proposal changed since then is worked into the workflow as it is now, and
+// only that goes to the room. Where both changed
 // the same thing the person is asked. A proposal that does not say what it was
 // made from can only replace the workflow as a whole.
 
@@ -11,15 +12,18 @@ import type { RoomContent } from '../../collab/yjsDoc';
 import { rebaseEdit } from '../../hooks/workflow/rebaseEdit';
 import i18n from '../../i18n';
 import '../../i18n/locales/en-surfaces/aiWorkflow';
-import { collabRoom } from '../../state/collabSession';
+import { getDefaultStore } from 'jotai';
+import { collabRoom, collabRoomIdAtom } from '../../state/collabSession';
 import { choiceDialog } from '../../state/dialogs';
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../../types';
+import { saveMarks } from '../auditLog/saveMarks';
 import { noteForeignContent } from '../runs/foreignContent';
 import { workflowDocuments } from '../workflow/documents';
-import { normalizeWorkflow, stableJson, type OpenWorkflow } from '../workflow/openWorkflow';
+import { normalizeWorkflow, type OpenWorkflow } from '../workflow/openWorkflow';
+import { stableJson } from '../../utils/stableJson';
 import { openedAs, sameContent } from '../workflow/roomSteps';
 
-/** The room's tab, for as long as it is the one on screen and in its room. */
+/** The tab, for as long as it is the one on screen and in its room, if it was in one. */
 interface RoomTab {
   /** The tab as last drawn, or null once it is another tab's turn or the room was left. */
   current: () => OpenWorkflow | null;
@@ -52,7 +56,7 @@ function withOwnEntries<T extends WorkflowNode | WorkflowEdge>(merged: T[], own:
  */
 function workedInto(tab: OpenWorkflow, draft: Workflow, madeFrom: RoomContent, prefer?: 'mine' | 'theirs'): { next: OpenWorkflow; overlaps: number } {
   const proposed = { ...draft, parameters: draft.parameters ?? madeFrom.parameters, comments: draft.comments ?? madeFrom.comments };
-  const { merged, overlaps } = mergeRoomContent(unopened(madeFrom), unopened(proposed), unopened(tab), prefer);
+  const { merged, overlaps } = mergeRoomContent(unopened(madeFrom), unopened(proposed), unopened({ ...tab, name: tab.name || madeFrom.name }), prefer);
   const orOwn = <T,>(value: T, own: T): T => (stableJson(value ?? []) === stableJson(own ?? []) ? own : value);
   const next = normalizeWorkflow({
     ...tab,
@@ -67,7 +71,7 @@ function workedInto(tab: OpenWorkflow, draft: Workflow, madeFrom: RoomContent, p
   return { next, overlaps };
 }
 
-/** Applies the proposal to the room's tab; false when it was not, and nothing changed. */
+/** Applies the proposal to the tab, and to its room; false when it was not, and nothing changed. */
 export async function applyInRoom(roomTab: RoomTab, draft: Workflow, madeFrom?: RoomContent): Promise<boolean> {
   const t = i18n.t.bind(i18n);
   let tab = roomTab.current();
@@ -108,12 +112,15 @@ export async function applyInRoom(roomTab: RoomTab, draft: Workflow, madeFrom?: 
   const { next } = work;
   // The assistant made it: a queue mode does not run it before the person presses Run.
   noteForeignContent(madeOn, next);
+  workflowDocuments.setApart(madeOn.id);
+  saveMarks.note(madeOn.id, 'assistant');
   workflowDocuments.commitChange(madeOn.id, { nodes: next.nodes, edges: next.edges, parameters: next.parameters });
   roomTab.update(now => ({ ...now, ...rebaseEdit(next, madeOn, now) }));
   // Entry by entry, as any edit: what differs from the tab as drawn is
   // written, so a change that has reached the room and is not drawn here yet
   // stays in it. The room takes a new name from the tab, as it does any rename.
-  const room = collabRoom.current;
+  // A session about another tab has nothing to do with it.
+  const room = getDefaultStore().get(collabRoomIdAtom) === madeOn.id ? collabRoom.current : null;
   if (room?.canWrite()) {
     room.onNodesChanged(next.nodes);
     room.onEdgesChanged(next.edges);

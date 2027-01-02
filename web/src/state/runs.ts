@@ -65,7 +65,7 @@ export function upsertRun(runs: RunRecord[], incoming: IncomingRun): RunRecord[]
     : [merged, ...runs];
 }
 
-export function isActiveRun(run: RunRecord): boolean {
+export function isActiveRun(run: Pick<RunRecord, 'status'>): boolean {
   return run.status === 'pending' || run.status === 'running';
 }
 
@@ -118,6 +118,23 @@ export function historyClearCount(): number {
 
 export function addRun(run: RunRecord): void {
   setRuns(previous => upsertRun(previous, run));
+}
+
+/**
+ * Lists a run that began elsewhere at its place in time. The list is newest
+ * first, and the canvas shows the first run it can: in front, an older run
+ * found late would take it from the one the person has just started.
+ */
+export function addRunByStart(run: RunRecord): void {
+  setRuns(previous => {
+    const listed = upsertRun(previous, run);
+    if (previous.some(known => known.run_id === run.run_id)) return listed;
+    const [added, ...others] = listed;
+    const began = Date.parse(run.start_time ?? '');
+    const newer = others.findIndex(other => !(Date.parse(other.start_time ?? '') > began));
+    const place = newer < 0 ? others.length : newer;
+    return [...others.slice(0, place), added, ...others.slice(place)];
+  });
 }
 
 export function updateRun(runId: string, patch: Partial<RunRecord>): void {

@@ -7,6 +7,7 @@ their own, which ``create_app`` mounts next to this one.
 from fastapi import APIRouter
 
 from bionodulo.api.routes import (
+    audit,
     cloud_transfer,
     desktop_auth,
     environments,
@@ -39,5 +40,6 @@ for _domain in (
     environments,
     templates,
     versions,
+    audit,
 ):
     router.include_router(_domain.router)

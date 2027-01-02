@@ -14,6 +14,7 @@ import {
 import i18n from '../../i18n';
 import { logError } from '../../state/logging';
 import type { Workflow } from '../../types';
+import type { AuditFlags } from '../auditLog/saveMarks';
 import { createRequestId } from '../workflow/openWorkflow';
 
 export const RUN_TARGETS_KEY = 'bionodulo.cloud.runTargets';
@@ -86,10 +87,11 @@ function sameInstant(a: string | null | undefined, b: string | null | undefined)
  * so a row that was edited or renamed in the cloud since then is left as it is
  * and a new row is created instead; so is a row that no longer exists. Rows
  * are remembered per account and team, and every write names that account and
- * team, so the website refuses it if the sign-in changed meanwhile.
+ * team, so the website refuses it if the sign-in changed meanwhile. `audit` is
+ * what the row's audit log is told of the write.
  */
 export async function persistRunOnCloudTarget(
-  wf: Workflow, writeContext: CloudWriteContext | null, storageKey: string | null,
+  wf: Workflow, writeContext: CloudWriteContext | null, storageKey: string | null, audit?: AuditFlags,
 ): Promise<string> {
   const owner = await runOnCloudOwner(writeContext);
   const key = wf.id ? runTargetKey(owner, wf.id) : null;
@@ -98,13 +100,13 @@ export async function persistRunOnCloudTarget(
   };
   const rememberRow = (row: Pick<WorkflowSaved, 'id' | 'updatedAt'>) => remember(row.updatedAt ? { cloudId: row.id, updatedAt: row.updatedAt } : null);
   const update = async (cloudId: string, expectedUpdatedAt: string) => {
-    rememberRow(await saveCloudWorkflow({ ...wf, id: cloudId }, { ...owner, expectedUpdatedAt }));
+    rememberRow(await saveCloudWorkflow({ ...wf, id: cloudId }, { ...owner, expectedUpdatedAt, audit }));
     return cloudId;
   };
   const create = async (requestId: string) => {
     remember({ requestId });
     const row = await createCloudWorkflowRow(wf.name || i18n.t('common.untitled'), {
-      clientRequestId: requestId, workflow: wf, ...owner,
+      clientRequestId: requestId, workflow: wf, ...owner, audit,
     });
     if (!row.id) throw new Error('Cloud workflow has no ID');
     return row;

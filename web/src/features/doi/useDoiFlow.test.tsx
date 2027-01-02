@@ -2,6 +2,9 @@ import { act, renderHook } from '@testing-library/react';
 import type { TFunction } from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DoiFlowDeps } from '../../doi/doiFlow';
+import { saveMarks } from '../auditLog/saveMarks';
+// Loaded with the first link; here before the tests, which wait for it a second at most.
+import './followDoiLink';
 import { useDoiFlow, type DoiFlowHost } from './useDoiFlow';
 import type { OpenWorkflow } from '../workflow/openWorkflow';
 
@@ -65,6 +68,15 @@ describe('the DOI link', () => {
 
     tabs.current = tabs.current.slice(0, 1);
     expect(() => deps.assertTargetTabOpen()).toThrow('DOI workflow tab was closed');
+  });
+
+  it('marks what the AI read in the paper, in the tab it is built in', async () => {
+    renderHook(() => useDoiFlow(host()));
+    await vi.waitFor(() => expect(flow.deps).not.toBeNull());
+    flow.deps!.addLocalTab('Paper');
+    expect(saveMarks.of('doi-tab')).toEqual({});
+    flow.deps!.noteAssistant!();
+    expect(saveMarks.of('doi-tab').assistant).toBeDefined();
   });
 
   it('starts nothing outside the hosted editor', async () => {

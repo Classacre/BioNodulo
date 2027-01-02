@@ -80,6 +80,8 @@ class WorkflowExecutor:
         self.run_store = run_store
         # The ids of the runs this executor has started, with the last number each was given.
         self._run_numbers: dict[str, int] = {}
+        # Runs that do not work in the workspace's own folder for them: a step of an exported pipeline.
+        self.run_folders: dict[str, Path] = {}
         # Where the results lead that were stored before a run began again here (_folders_of_stored_results).
         self._stored_before: frozenset[Path] | None = None
 
@@ -124,6 +126,10 @@ class WorkflowExecutor:
             },
             registry=self.registry,
         )
+
+    def folder_of_run(self, run_id: str) -> Path:
+        """The folder that holds one folder for each step of the run."""
+        return self.run_folders.get(run_id, self.workspace_dir / "runs" / run_id)
 
     def _own_run_id(self, run_id: str, *, of_a_step: bool = False) -> str:
         """*run_id*, or a new id made from it (``<run_id>-run2``) when a run of this id has started here before.

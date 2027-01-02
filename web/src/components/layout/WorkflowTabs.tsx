@@ -394,6 +394,8 @@ function WorkflowTabItem({
         <input
           ref={rename.ref}
           className="text-input wf-tab-rename"
+          // A newer version of the workflow waits for the name, as for a value that is being typed (followSaved.ts).
+          data-pending=""
           aria-label={t('workflowTabs.rename')}
           value={rename.value}
           onChange={e => rename.onChange(e.target.value)}

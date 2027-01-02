@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.in_shell import ShellStep
+
 from .adapter import PythonUtilityNode, path_value, validate_regular_file
 
 
@@ -34,6 +36,15 @@ class ImagePreviewNode(PythonUtilityNode):
         return validate_regular_file(
             inputs.get("file"), extensions=IMAGE_EXTENSIONS, label="Image file"
         )
+
+    @classmethod
+    def OUTPUTS_BEFORE_THE_RUN(cls, inputs: dict[str, Any], step_dir: Path) -> dict[str, Any] | None:
+        return {}
+
+    @classmethod
+    def IN_A_SHELL(cls, inputs: dict[str, Any], step_dir: Path) -> ShellStep | None:
+        # Without an editor to show it in, only the look whether the file is there is left.
+        return ShellStep()
 
     async def run(self, **kwargs: Any) -> tuple[()]:
         context = kwargs.pop("context", None)

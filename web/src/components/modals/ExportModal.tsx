@@ -65,7 +65,11 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
     }
   };
 
-  const text = content?.kind === 'text' ? content.text : null;
+  const files = content?.kind === 'files' ? content.files : null;
+  const [shownPath, setShownPath] = useState('');
+  // The file to start from, until another is chosen; the other formats have files of other names.
+  const shownFile = files?.find(file => file.path === shownPath) ?? files?.[0];
+  const text = content?.kind === 'text' ? content.text : shownFile?.text ?? null;
   const referencesEmpty = format === 'references' && text === '' && !generating;
   const canDownload = Boolean(content) && !generating && !referencesEmpty;
   // With nothing to show but a refusal or a notice, the panel has no use for its resize grip.
@@ -182,8 +186,22 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
           </div>
         )}
 
+        {files && shownFile && (
+          <label className="export-option export-files">
+            <span className="export-option-name">{t('exportModal.fileInZip')}</span>
+            <select className="select-input" value={shownFile.path} onChange={event => setShownPath(event.target.value)}>
+              {files.map(file => <option key={file.path} value={file.path}>{file.path}</option>)}
+            </select>
+          </label>
+        )}
+
         {text ? (
-          <textarea className="export-text" readOnly value={text} aria-label={t('exportModal.contentLabel', { extension })} />
+          <textarea
+            className="export-text"
+            readOnly
+            value={text}
+            aria-label={shownFile ? t('exportModal.fileContentLabel', { path: shownFile.path }) : t('exportModal.contentLabel', { extension })}
+          />
         ) : null}
       </div>
     </Dialog>

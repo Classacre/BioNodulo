@@ -232,6 +232,7 @@ class EBIClustalOmegaNode(BaseNode):
     """Run Clustal Omega through the EMBL-EBI Job Dispatcher service."""
 
     NODE_ID = "ebi_clustal_omega"
+    ONLINE_SERVICE = "EMBL-EBI"
     DISPLAY_NAME = "EBI Clustal Omega"
     CATEGORY = "phylogeny"
     DESCRIPTION = "Run multiple sequence alignment through EMBL-EBI Clustal Omega web services."

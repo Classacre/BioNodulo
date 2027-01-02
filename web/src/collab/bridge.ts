@@ -1,5 +1,5 @@
 import type * as Y from 'yjs';
-import { stableJson } from '../features/workflow/openWorkflow';
+import { stableJson } from '../utils/stableJson';
 import type { WorkflowNode, WorkflowEdge, WorkflowParameter } from '../types';
 import { inLinkOrder } from '../utils/inputLinks';
 import type { Comment } from './types';

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -56,6 +57,10 @@ class WorkflowEnv:
     ``named_versions`` are the versions the plan holds because custom steps
     of the workflow name them, also while the environment is not installed:
     a stored result of a custom step is kept under them.
+
+    ``on_path`` is for the one step of an exported pipeline: the pipeline made
+    the environment of the step and put its programs in front of the PATH
+    (``bionodulo.converter.run_step``).
     """
 
     isolation: str = "auto"
@@ -65,6 +70,7 @@ class WorkflowEnv:
     env_id: str = ""
     tool_bin_dirs: tuple[str, ...] = ()
     named_versions: tuple[NamedVersion, ...] = ()
+    on_path: bool = False
 
 
 def resolve_workflow_env(executor: WorkflowExecutor, workflow: dict[str, Any]) -> WorkflowEnv:
@@ -136,7 +142,7 @@ def missing_environment_reason(registry: Any, node: dict[str, Any], workflow_env
 
 def env_prefix_for_node(registry: Any, node: dict[str, Any], workflow_env: WorkflowEnv | None) -> list[str]:
     """Return the command prefix that runs *node* inside the run's environment."""
-    if workflow_env is None or not workflow_env.ready or workflow_env.manifest_path is None:
+    if workflow_env is None or not (workflow_env.on_path or (workflow_env.ready and workflow_env.manifest_path)):
         return []
     packages, node_class = node_packages(node, registry)
     # The environment comes from the class the plan read, so the two cannot
@@ -148,6 +154,11 @@ def env_prefix_for_node(registry: Any, node: dict[str, Any], workflow_env: Workf
         # native prefix itself. A second ambient Pixi wrapper could change
         # library resolution and invalidate the executable it just verified.
         return []
+    if workflow_env.on_path:
+        # Steps that read a file with a Python package of their own go by the
+        # prefix: without one they take the app's Python, which has no such
+        # package. Exported pipelines run on Linux and macOS only.
+        return ["env"] if packages and os.name == "posix" else []
     # A named Pixi environment is resolved inside the same committed
     # workflow bundle. Never fall back to ``pixi run -e`` from an ambient
     # cwd: that would permit a fresh solve and could select a different

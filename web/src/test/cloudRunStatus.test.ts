@@ -2,14 +2,11 @@ import { describe, it, expect } from 'vitest';
 import {
   mapCloudRunStatus,
   isTerminalCloudStatus,
-  deriveCloudNodeStatuses,
-  buildCloudNodeStatuses,
-  nodeIdFromTag,
-  stripNodeTag,
   parseCloudRunContext,
   cloudRunWorkflowKey,
   canProjectCloudRunOntoWorkflow,
 } from '../utils/cloudRunStatus';
+import { buildCloudNodeStatuses, deriveCloudNodeStatuses, nodeIdFromTag, stripNodeTag } from '../features/runs/cloudLogSteps';
 import type { RunRecord, Workflow } from '../types';
 
 // Build a worker-shaped log blob: each line "[<iso>] <LEVEL>: <message>".

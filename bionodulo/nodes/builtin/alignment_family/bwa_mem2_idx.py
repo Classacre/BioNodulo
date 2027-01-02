@@ -8,6 +8,7 @@ from typing import Any
 from .adapter import stage_file
 from .bwa_mem2_adapter import (
     BWA_MEM2_PREFIX,
+    BWA_MEM2_SUFFIXES,
     BwaMem2CommandNode,
     bwa_mem2_source_urls,
     find_index_prefix,
@@ -73,8 +74,10 @@ class BWAMem2IndexNode(BwaMem2CommandNode):
             str(inputs.get("reference", "")),
         ]
 
-    async def run(self, **kwargs: Any) -> Any:
-        result = await super().run(**kwargs)
-        if isinstance(result, tuple) and result:
-            find_index_prefix(result[0])
-        return result
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        find_index_prefix(outputs[0])
+
+    @classmethod
+    def FILES_IN_OUTPUTS(cls, inputs: dict[str, Any]) -> dict[str, tuple[tuple[str, ...], ...]]:
+        return {"index": (tuple(f"{BWA_MEM2_PREFIX}{suffix}" for suffix in BWA_MEM2_SUFFIXES),)}

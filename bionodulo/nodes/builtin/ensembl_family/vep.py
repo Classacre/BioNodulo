@@ -84,6 +84,7 @@ class EnsemblVEPNode(BaseNode):
     """Annotate HGVS, VCF, or Ensembl region variants through REST VEP."""
 
     NODE_ID = "ensembl_vep"
+    ONLINE_SERVICE = "Ensembl"
     DISPLAY_NAME = "Ensembl VEP"
     CATEGORY = "databases"
     DESCRIPTION = "Annotate variants through the Ensembl REST VEP POST endpoints."

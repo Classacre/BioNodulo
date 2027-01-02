@@ -7,8 +7,10 @@ import type { TFunction } from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomContent } from '../collab/yjsDoc';
 import type { Comment } from '../collab/types';
+import { saveMarks } from '../features/auditLog/saveMarks';
 import { foreignContent } from '../features/runs/foreignContent';
 import { useTemplateActions, type TemplateActions } from '../features/templates/useTemplateActions';
+import { workflowDocuments } from '../features/workflow/documents';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../types';
 import { LOCAL_BROWSER_STORAGE_SCOPE } from '../utils/browserStorageScope';
@@ -119,8 +121,14 @@ describe('the assistant\'s proposal, applied in a live room', () => {
     const madeFrom = asSent();
     const draft = draftOf(setParams('a', { x: 9 }));
     meanwhile();
+    // What was done before is a save of its own, without the assistant's mark.
+    const apart = vi.fn((id: string) => { expect(saveMarks.of(id).assistant).toBeUndefined(); });
+    const stop = workflowDocuments.onSetApart(apart);
 
     const applied = await apply(draft, madeFrom);
+    stop();
+    expect(apart).toHaveBeenCalledExactlyOnceWith('wf');
+    expect(saveMarks.of('wf').assistant).toBeDefined();
     expect(getDialogSnapshot()).toEqual([]);
     expect(applied.answer()).toBe(true);
     expectBoth([['a', { x: 9 }], ['b', { y: 2 }], ['theirs', {}]]);
@@ -147,7 +155,7 @@ describe('the assistant\'s proposal, applied in a live room', () => {
   });
 
   it.each([
-    ['Keep their changes', { x: 5 }],
+    ['Keep the newer changes', { x: 5 }],
     ['Use the assistant\'s version', { x: 9 }],
   ])('asks when both changed the same node: "%s"', async (label, params) => {
     await openRoomWith(start());
@@ -159,7 +167,7 @@ describe('the assistant\'s proposal, applied in a live room', () => {
     const applied = await apply(draft, madeFrom);
     const asked = await question();
     expect(asked.title).toBe('Changed since you asked');
-    expect(asked.choices!.find(choice => choice.primary)!.label).toBe('Keep their changes');
+    expect(asked.choices!.find(choice => choice.primary)!.label).toBe('Keep the newer changes');
     expect(applied.answer()).toBeUndefined();
     // The others go on while the question is open.
     room.collaborator(server => server.getMap('nodes').set('b', stored('b', { y: 3 })));

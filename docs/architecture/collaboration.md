@@ -19,10 +19,10 @@ An editor is built for one of them (`COLLAB_TRANSPORT` in `web/src/collab/config
 | Who is in the room | `GET /api/collab/presence` and the room's awareness | The room's awareness only |
 | Share with a named user | `POST /api/collab/share`, `GET /api/collab/shares/{id}` | Not offered |
 | Versions | Those made in the session that is on, with the role in the room. The host sees all | Those of the saved workflow, for its team |
-| Audit log | `/api/collab/workflows/{id}/audit`, export | Not offered |
+| Audit log | What was done in the session that is on. The host sees all | That of the saved workflow, for its team |
 | Starting point for late joiners | `POST /api/collab/workflows/{id}/snapshot`, once, when the link is created, into an empty room | The room's own stored document |
 
-What versions are is on [the editor's page](editor.md#versions-of-a-workflow). The hosted editor's backend serves no
+What versions and the audit log are is on the editor's page ([versions](editor.md#versions-of-a-workflow), [audit log](editor.md#the-audit-log)). The hosted editor's backend serves no
 `/api/collab/*` route. Whether the room backend in Python stays is an open choice; taking it out means deleting
 `bionodulo/collab/`, `localRoomTransport` and what the left column alone has.
 
@@ -220,8 +220,8 @@ guests did meanwhile.
 (`roomSteps.ts`). Undo and redo take a step entry by entry. A step or link that somebody else changed since stays as they left it, and a
 message says so. A template, an import or a restored version is one step, as outside a room.
 
-**A proposal of the assistant** is a whole workflow, made from the one the message was sent with (`madeFrom`). In a room Apply works only
-what the proposal changed since then into the tab as it is now (`web/src/features/templates/applyInRoom.ts`), and asks where a collaborator
-changed the same thing.
+**A proposal of the assistant** is a whole workflow, made from the one the message was sent with (`madeFrom`). In a room, and in any
+tab that changed since then, Apply works only what the proposal changed into the tab as it is now
+(`web/src/features/templates/applyInRoom.ts`), and asks where both changed the same thing.
 
 What does not work is listed under [limits: shared sessions](limits.md#shared-sessions).

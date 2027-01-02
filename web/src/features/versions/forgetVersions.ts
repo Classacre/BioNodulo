@@ -1,4 +1,4 @@
-// The versions of a workflow on this computer go with it: when the person
+// The versions and the audit log of a workflow on this computer go with it: when the person
 // removes it from Recently closed, which held its last copy. A workflow that is
 // still open, in any window, or listed there a second time keeps them.
 
@@ -22,7 +22,9 @@ export function forgetVersionsOf(removed: readonly ClosedTab[], scope: BrowserSt
   ];
   for (const id of still) ids.delete(id);
   for (const id of ids) {
-    apiDelete(`api/workflow_versions?workflow_id=${encodeURIComponent(id)}`)
-      .catch((error: unknown) => logError('versions.forget', error));
+    for (const kept of ['workflow_versions', 'workflow_audit']) {
+      apiDelete(`api/${kept}?workflow_id=${encodeURIComponent(id)}`)
+        .catch((error: unknown) => logError('versions.forget', error));
+    }
   }
 }

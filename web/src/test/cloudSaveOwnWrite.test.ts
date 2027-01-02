@@ -23,7 +23,7 @@ import { RoomSync, rowBase } from '../collab/roomSync';
 import { roomContentId, workflowToDoc, writeRoomStamp } from '../collab/yjsDoc';
 import { WorkflowDocuments, workflowDocuments } from '../features/workflow/documents';
 import { normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../features/workflow/openWorkflow';
-import { useMcpRevisionPoller } from '../features/workflow/useMcpRevisionPoller';
+import { followSaved } from '../features/workflow/followSaved';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import type { WorkbenchHost } from '../mcp/hostUtils';
 import { McpCloudRuntime } from '../mcp/cloudRuntime';
@@ -147,8 +147,7 @@ function fakeWebsite(initial: OpenWorkflow) {
   };
 }
 
-function editor() {
-  const documents = new WorkflowDocuments();
+function editor(documents = new WorkflowDocuments()) {
   const host: CloudSaveHost = { documents, isMounted: () => true, currentScope: () => 'user-a.team-a', setRequestId: vi.fn(), onCreated: vi.fn() };
   const queue = new CloudSaveQueue('user-a.team-a', CONTEXT, host);
   /** What the editor hands a run: the row it saved to and the revision it holds it at. */
@@ -199,6 +198,9 @@ function mcpHost(site: ReturnType<typeof fakeWebsite>, calls: string[] = []): Wo
       if (name === 'cloud_editor_request' && args.surface === 'website' && args.method === 'GET'
         && args.path === `/api/workflows/${row.id}`) {
         return { status: 200, body: { success: true, data: row }, content_type: 'application/json' };
+      }
+      if (args.path === `/api/workflows/${row.id}/pulse`) {
+        return { status: 200, body: { success: true, data: { updatedAt: row.updatedAt, lastRunAt: null } }, content_type: 'application/json' };
       }
       throw new Error(`Unexpected tool ${name}`);
     }) as WorkbenchHost['tool'],
@@ -696,7 +698,7 @@ describe('a save while the workflow is shared live', () => {
   });
 });
 
-describe('a newer revision seen by the poll inside an MCP host', () => {
+describe('a newer revision seen inside an MCP host', () => {
   const loaded = workflow('wf', 'Loaded');
   let site: ReturnType<typeof fakeWebsite>;
   let runtime: McpCloudRuntime;
@@ -710,22 +712,20 @@ describe('a newer revision seen by the poll inside an MCP host', () => {
     runtime = new McpCloudRuntime(mcpHost(site, calls));
     runtime.teamId = 'team-a';
     installMcpRuntime(runtime);
+    workflowDocuments.reset();
   });
   afterEach(() => {
     installMcpRuntime(undefined);
     vi.useRealTimers();
   });
 
-  function polled(queue: CloudSaveQueue, open: OpenWorkflow) {
-    const adopt = vi.fn();
-    const hook = renderHook(() => useMcpRevisionPoller({
-      activeId: 'wf', enabled: true, queue, current: { current: [open] }, adopt,
-    }));
-    return { adopt, stop: hook.unmount };
+  function followed(queue: CloudSaveQueue, open: OpenWorkflow) {
+    const adopt = vi.fn((row: Workflow, revision?: string) => queue.adopt(row as OpenWorkflow, revision));
+    return { adopt, stop: followSaved({ id: 'wf', queue, adopt, tab: () => open, readRuns: async () => true }) };
   }
 
   it('is not a conflict when the row holds the tab\'s own save whose answer was lost', async () => {
-    const { queue, documents } = editor();
+    const { queue, documents } = editor(workflowDocuments);
     queue.trackServerRow(loaded, START);
     site.loseNextAnswer();
     const edited = { ...loaded, name: 'Edit 1' };
@@ -734,8 +734,10 @@ describe('a newer revision seen by the poll inside an MCP host', () => {
     expect(queue.getStates().wf).toEqual({ key: workflowSaveKey(edited), phase: 'error' });
     const lostRevision = site.revision();
 
-    const { adopt, stop } = polled(queue, edited);
+    const { adopt, stop } = followed(queue, edited);
     await settle(8000);
+    // The tab is saved, and no longer says that it is not.
+    expect(queue.getStates()).toEqual({});
     expect(documents.isConflicted('wf')).toBe(false);
     expect(adopt).not.toHaveBeenCalled();
     // The tab goes on from the revision the lost save produced, which holds what the tab holds.
@@ -751,7 +753,7 @@ describe('a newer revision seen by the poll inside an MCP host', () => {
   });
 
   it('is a conflict when the row holds what someone else saved', async () => {
-    const { queue, documents } = editor();
+    const { queue, documents } = editor(workflowDocuments);
     queue.trackServerRow(loaded, START);
     site.setUnreachable(true);
     const mine = { ...loaded, name: 'Mine' };
@@ -759,7 +761,7 @@ describe('a newer revision seen by the poll inside an MCP host', () => {
     await settle(1200);
     site.saveElsewhere({ ...loaded, name: 'Theirs' });
 
-    const { adopt, stop } = polled(queue, mine);
+    const { adopt, stop } = followed(queue, mine);
     await settle(8000);
     expect(documents.isConflicted('wf')).toBe(true);
     expect(queue.getStates().wf).toEqual({ key: workflowSaveKey(mine), phase: 'error', conflict: true });
@@ -769,14 +771,14 @@ describe('a newer revision seen by the poll inside an MCP host', () => {
   });
 
   it('takes the newer row as stored, never with the masks of the host get_workflow', async () => {
-    const { queue } = editor();
+    const { queue } = editor(workflowDocuments);
     const open = withSecret(loaded, 'Loaded', 'real-key-1');
     site.saveElsewhere(open);
     const first = site.revision();
     queue.trackServerRow(open, first);
     // The host's model saves a change (update_workflow keeps the stored key), and the clean tab takes it.
     site.saveElsewhere(withSecret(loaded, 'Renamed by the host', 'real-key-1'));
-    const { adopt, stop } = polled(queue, open);
+    const { adopt, stop } = followed(queue, open);
     await settle(8000);
     expect(adopt).toHaveBeenCalledTimes(1);
     const [taken, revision] = adopt.mock.calls[0] as [OpenWorkflow, string];
@@ -789,15 +791,15 @@ describe('a newer revision seen by the poll inside an MCP host', () => {
   });
 
   it('lends a paid run\'s review the revision the tab is at, while the editor is open', async () => {
-    const { queue } = editor();
-    queue.trackServerRow(loaded, START);
     const lent = vi.spyOn(runtime, 'readTabRevisions');
-    const { stop } = polled(queue, loaded);
+    const { result, unmount } = cloudEditor();
     const reader = lent.mock.calls[0][0];
+    const { queue } = result.current.cloudRows!;
+    queue.trackServerRow(loaded, START);
     expect(reader('wf')).toBe(START);
     queue.adopt(loaded, '2026-11-19T11:00:00.000Z');
     expect(reader('wf')).toBe('2026-11-19T11:00:00.000Z');
-    stop();
+    unmount();
   });
 
   it('reads the row without moving the revision the poll compares with', async () => {

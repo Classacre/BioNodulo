@@ -94,6 +94,11 @@ class Bowtie2BuildNode(Bowtie2CommandNode):
             )
 
     @classmethod
+    def FILES_IN_OUTPUTS(cls, inputs: dict[str, Any]) -> dict[str, tuple[tuple[str, ...], ...]]:
+        # The second form is that of a genome with more than four billion letters.
+        return {"index": tuple(tuple(f"index{suffix}" for suffix in family) for family in BOWTIE2_SUFFIX_FAMILIES)}
+
+    @classmethod
     def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
         from bionodulo.execution import reference_cache as _rc
 

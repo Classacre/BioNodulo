@@ -9,7 +9,7 @@
 import { keyOfEntry } from '../../hooks/workflow/rebaseEdit';
 import type { WorkflowEdge, WorkflowNode, WorkflowParameter } from '../../types';
 import { editedUi, roomSteps, sameLists, type Graph, type RoomChanges } from './documents';
-import { stableJson } from './openWorkflow';
+import { stableJson } from '../../utils/stableJson';
 
 type Entry = WorkflowNode | WorkflowEdge;
 type Kind = 'nodes' | 'edges';

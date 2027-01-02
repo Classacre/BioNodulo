@@ -1,5 +1,5 @@
 // A workflow of the desktop app that the person removes from Recently closed
-// takes its versions along, once the removal can no longer be undone.
+// takes its versions and its audit log along, once the removal can no longer be undone.
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -20,6 +20,7 @@ const store = getDefaultStore();
 let turn = 0;
 let scope: BrowserStorageScope;
 let forgotten: string[] = [];
+let logsForgotten: string[] = [];
 const workflow = (id: string): Workflow => ({ id, version: '2.0', app: 'bionodulo', name: id, description: '', nodes: [], edges: [], outputs: {} });
 const entry = (key: string, id = key, content = true): ClosedTab => (
   { key, id, name: key, index: 0, viewport: null, closedAt: Date.now(), content, ...(content ? { workflow: workflow(id) } : {}) });
@@ -30,10 +31,12 @@ beforeEach(async () => {
   turn += 1;
   scope = { mode: 'local', storageSuffix: `.forget-${turn}`, identity: `forget-${turn}` };
   forgotten = [];
+  logsForgotten = [];
   store.set(cloudConfigAtom, { editorMode: false } as never);
   store.set(openWorkflowNamesAtom, {});
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-    if (init.method === 'DELETE') forgotten.push(new URL(url, 'http://app.test').searchParams.get('workflow_id')!);
+    const { pathname, searchParams } = new URL(url, 'http://app.test');
+    if (init.method === 'DELETE') (pathname.endsWith('/workflow_audit') ? logsForgotten : forgotten).push(searchParams.get('workflow_id')!);
     return new Response(null, { status: 204 });
   }));
 });
@@ -51,6 +54,7 @@ it('forgets them when the dialog closes, but not those of a removal that was und
   expect(forgotten).toEqual([]);
   dialog.unmount();
   expect(forgotten).toEqual(['one']);
+  expect(logsForgotten).toEqual(['one']);
 });
 
 it('keeps those of a workflow that is still open, here or in another window, or listed a second time', async () => {
@@ -61,6 +65,7 @@ it('keeps those of a workflow that is still open, here or in another window, or 
   for (const name of ['here', 'elsewhere', 'first', 'gone, really?']) await press(`Remove ${name}`);
   dialog.unmount();
   expect(forgotten).toEqual(['gone, really?']);
+  expect(logsForgotten).toEqual(['gone, really?']);
 });
 
 it('forgets all of them with Remove all, and never those of a cloud workflow', async () => {

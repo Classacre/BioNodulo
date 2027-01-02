@@ -997,7 +997,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
             await _hand_on_without_a_stored_result(state, step, params)
 
     try:
-        node_dir = make_step_folder(state.run_root, node_id)
+        node_dir = make_step_folder(state.run_root, state.folder_names.get(node_id, node_id))
     except ValueError as exc:
         return _fail_before_run(state, step, str(exc), exc)
 

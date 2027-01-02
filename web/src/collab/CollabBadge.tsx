@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState } from 'react';
+import { lazy, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useEditorIdentity } from '../auth/identity';
+import { LazySurface } from '../components/layout/ErrorBoundary';
 import Icon from '../components/ui/Icon';
 import { Menu, type MenuItem } from '../components/ui/Menu';
 import { openPanel, toggleComments } from '../features/layout/layoutActions';
@@ -14,7 +15,9 @@ import {
 import { useRoster } from './awarenessStore';
 import { COLLAB_TRANSPORT } from './config';
 import type { LivePresenceUser } from './types';
-import UserList from './UserList';
+
+// The people list loads the first time it is opened.
+const UserList = lazy(() => import('./UserList'));
 
 interface CollabBadgeProps {
   /** The workflow on screen. */
@@ -132,8 +135,6 @@ export default function CollabBadge({ currentWorkflowId, workflowNames = {} }: C
     session.status, session.endedByHost, signingIn, waitsForAnswer,
   ]);
 
-  // The app's own backend keeps an audit log of a room; the cloud room has
-  // none, so the menu does not offer it there.
   const localRoom = COLLAB_TRANSPORT === 'local';
   const items: MenuItem[] = [
     {
@@ -167,22 +168,22 @@ export default function CollabBadge({ currentWorkflowId, workflowNames = {} }: C
     ]),
     ...(usersOpen && enabled ? [{
       key: 'user-list', kind: 'custom' as const, render: () => (
-        <UserList
-          users={users}
-          currentUserId={identity.id}
-          currentSessionId={sessionId}
-          currentWorkflowId={currentWorkflowId}
-          workflowNames={workflowNames}
-        />
+        <LazySurface name={t('collab.badgeActiveUsers')} onClose={() => setUsersOpen(false)}>
+          <UserList
+            users={users}
+            currentUserId={identity.id}
+            currentSessionId={sessionId}
+            currentWorkflowId={currentWorkflowId}
+            workflowNames={workflowNames}
+          />
+        </LazySurface>
       ),
     }] : []),
     // Comments are kept with the workflow, in a session or not.
     { key: 'comments', icon: 'comment', label: t('collab.commentsTitle'), onClick: toggleComments },
-    // So are versions; an MCP host has no way to them (the command's own rule).
+    // So are versions, to which an MCP host has no way (the command's own rule), and the audit log.
     { key: 'versions', icon: 'clock', commandId: 'workflow.versions' },
-    ...(localRoom ? [
-      { key: 'audit', icon: 'activity', label: t('collab.badgeAuditLog'), disabled: !enabled, onClick: () => openModal('audit') },
-    ] : []),
+    { key: 'audit', icon: 'activity', commandId: 'workflow.audit' },
     ...(enabled ? [{ key: 'stop', icon: 'circle', label: t('collab.badgeStopCollaboration'), onClick: () => requestCollab({ type: 'leave' }) }] : []),
     { key: 'settings', icon: 'settings', label: t('collab.badgeSettings'), onClick: () => openPanel('settings') },
     ...(enabled && shareLink ? [

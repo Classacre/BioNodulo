@@ -5,6 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
+from bionodulo.nodes.command_node import only_runs_its_command
 
 class MetaBAT2Node(CommandNode):
     """Bin metagenomic contigs with MetaBAT2."""
@@ -347,6 +348,7 @@ class MetaBAT2JgiSummarizeBamContigDepthsNode(CommandNode):
     def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
         return {"depthFiles" if path.name == "per_base_depth" else path.stem: path for path in planned_paths}
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         result = await super().run(**kwargs)
         if not isinstance(result, tuple):

@@ -16,7 +16,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, only_runs_its_command
 
 
 def _read_paths(value: Any) -> list[str]:
@@ -246,6 +246,7 @@ class FastpNode(CommandNode):
         )
         return command
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         """Execute fastp and group its one/two FASTQs under one stable port."""
 

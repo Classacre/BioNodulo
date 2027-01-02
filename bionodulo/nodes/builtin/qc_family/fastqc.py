@@ -255,23 +255,17 @@ class FastQCNode(CommandNode):
         command.extend(_path_values(inputs.get("reads")) or [])
         return command
 
-    async def run(self, **kwargs: Any) -> tuple[Any, ...] | dict[str, Any]:
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
         """Reject FastQC's successful exit when expected reports are absent."""
-
-        reads = _path_values(kwargs.get("reads")) or []
-        result = await super().run(**kwargs)
-        if not isinstance(result, tuple) or not result:
-            return result
-
-        report_dir = Path(str(result[0]))
+        report_dir = outputs[0]
         expected: list[Path] = []
-        for read in reads:
+        for read in _path_values(inputs.get("reads")) or []:
             stem = _report_stem(read)
             expected.extend((report_dir / f"{stem}.html", report_dir / f"{stem}.zip"))
-            if kwargs.get("extract"):
+            if inputs.get("extract"):
                 expected.append(report_dir / stem)
         missing = [path for path in expected if not path.exists()]
         if missing:
             missing_text = ", ".join(str(path) for path in missing)
             raise RuntimeError(f"FastQC completed but did not create expected report artifact(s): {missing_text}")
-        return result

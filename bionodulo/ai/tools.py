@@ -73,6 +73,7 @@ class ToolContext:
         settings: Any = None,
         settings_manager: Any = None,
         run_queue: Any = None,
+        log_run: Callable[..., None] | None = None,
     ):
         self.workflow = _normalize_workflow(workflow or {}, workflow_id)
         self.workflow_id = self.workflow.get("id") or workflow_id
@@ -84,6 +85,8 @@ class ToolContext:
         self.settings = settings
         self.settings_manager = settings_manager
         self.run_queue = run_queue
+        # Writes a run the assistant started into the audit log: its id, and that of its workflow when it is known.
+        self.log_run: Callable[..., None] = log_run or (lambda *_run: None)
         # Every secret hidden from the model this turn, also one the draft has replaced since: a value read
         # before that is written back with the masks it had then.
         self.hidden_secrets: set[str] = set()
@@ -2439,6 +2442,7 @@ async def _run_workflow(
         force=bool(force),
         metadata={"name": name, "target_nodes": options.get("target_nodes", []), "force_nodes": []},
     )
+    await asyncio.to_thread(ctx.log_run, run_id, str(workflow.get("id") or ""))
     return {
         "run_id": run_id,
         "status": "queued",
@@ -2619,6 +2623,7 @@ async def _retry_run(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[str, 
         return _refusal_answer(exc.refusal)
     except Exception as exc:
         return {"error": f"Retry failed: {exc}"}
+    await asyncio.to_thread(ctx.log_run, new_run_id)
     return {"retried_from": run_id, "run_id": new_run_id}
 
 

@@ -62,14 +62,13 @@ const PLACES: Record<string, string> = {
   'the collaboration button': each(['warning', 'live', 'error'], tone => `<button class="collab-badge btn btn-sm" data-tone="${tone}" data-read><span class="collab-badge-label" data-read>Live</span><span class="collab-badge-credits" data-read>12</span></button>`),
   'an error in the version history': onSurface('<div class="collab-sheet-error" data-read>Error</div>'),
   'an error in the sign-in dialog': onSurface('<div class="auth-dialog-error" data-read>Error</div>'),
-  'an action in the audit log': each(['added', 'removed', 'comment'], tone => `<span class="audit-action" data-tone="${tone}" data-read>Action</span>`),
   'a changed entry of two versions': each(['added', 'removed', 'modified'], change => `<div class="version-diff-cell" data-change="${change}"><div class="version-diff-label" data-read>Step</div><span data-read>FastQC</span></div>`),
   'the state of a mode in Settings': onSurface('<span class="collab-mode-pill online" data-read>On</span>'),
   'the state of a run in Compare runs': `<div class="diff-summary-col">${['ok', 'err', 'warn', 'run'].map(tone => `<div class="diff-status diff-status-${tone}" data-read>State</div>`).join('')}</div>`,
   'a row that differs in Compare runs': onSurface('<div class="diff-row differs"><div class="diff-cell" data-read>x<span class="diff-empty" data-read>-</span></div></div>'),
   'an error in the Outputs panel': onSurface('<div class="runtime-artifacts-error" data-read>Error</div>'),
   'a message in the Environments panel': onSurface('<div class="env-message ok" data-read>Done</div><div class="env-message err" data-read>Failed</div>'),
-  'a step of the assistant': each(['thinking', 'tool-call', 'tool-result', 'tool-result failed'], kind => `<div class="ai-step-${kind}">${kind === 'thinking' ? '<button class="ai-step-toggle" data-read>Show</button>' : ''}<button class="ai-step-header ai-step-expand"><span class="ai-step-name" data-read>Search</span><span class="ai-step-state" data-read>done</span></button><pre class="ai-step-pre" data-read>{}</pre></div>`),
+  'a step of the assistant': `<div class="ai-msg assistant"><ul class="ai-work-body">${['', ' failed'].map(failed => `<li class="ai-step-tool-call${failed}"><button class="ai-step-header"><span class="ai-step-name" data-read>Search</span><span class="ai-step-state" data-read>done</span><span class="ai-step-time" data-read>1 s</span></button><pre class="ai-step-pre" data-read>{}</pre></li>`).join('')}</ul></div>`,
   'an error of the assistant': onSurface('<div class="ai-step-error" data-read>Error<div class="ai-error-hint" data-read>Try again</div></div>'),
   'Stop, and the count of what stops a run': onSurface('<div class="run-split-button is-running"><button class="btn btn-sm run-split-main is-stop" data-read="hover">Stop<span class="run-blocked-mark" data-read>2</span></button></div>'),
   'the Failed filter of the runs': onSurface('<button class="run-filter is-failed" role="radio" aria-checked="true" data-read>Failed<span class="run-filter-count" data-read>3</span></button>'),
@@ -105,7 +104,7 @@ afterEach(() => {
 
 // ---------------------------------------------------------------- nothing is left out
 
-// Properties that hand a status colour on (--collab-state, --audit-tone, ...).
+// Properties that hand a status colour on (--collab-state, --diff-tone, ...).
 const tones = new Set(RULES.flatMap(rule => rule.declarations
   .filter(entry => /^--/.test(entry.prop) && /var\(--(danger|warning|success|info)\b/.test(entry.value)).map(entry => entry.prop)));
 

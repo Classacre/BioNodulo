@@ -178,7 +178,10 @@ class CampaignResultsBuilderNode(MLDesignNode):
             run_id = str(getattr(context, "run_id", "") or "")
             if not run_id:
                 raise ValueError("Input 'run_dir' is required when the node runs outside an execution context")
-            run_dir = workspace / "runs" / run_id
+            executor: Any = getattr(context, "executor", None)
+            run_dir = (
+                executor.folder_of_run(run_id) if hasattr(executor, "folder_of_run") else workspace / "runs" / run_id
+            )
         if not run_dir.is_dir():
             raise ValueError(f"Input 'run_dir' is not an existing directory: {run_dir}")
 

@@ -135,6 +135,7 @@ class NCBIBLASTNode(BaseNode):
     """Submit one BLAST job and retrieve its result from the Common URL API."""
 
     NODE_ID = "ncbi_blast"
+    ONLINE_SERVICE = "NCBI"
     DISPLAY_NAME = "NCBI BLAST"
     CATEGORY = "databases"
     DESCRIPTION = "Run one remote BLAST search through the NCBI Common URL API."

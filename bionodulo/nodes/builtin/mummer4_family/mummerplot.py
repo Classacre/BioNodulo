@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.command_node import only_runs_its_command
+
 from .adapter import (
     MUMMER4_PACKAGE_CONSTRAINT,
     MUMMER4_VERSION,
@@ -279,6 +281,7 @@ class Mummer4MummerplotNode(Mummer4CommandNode):
         command.append(path_value(inputs.get("delta")))
         return command
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         result = await super().run(**kwargs)
         mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in result])

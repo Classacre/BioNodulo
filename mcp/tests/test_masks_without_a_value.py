@@ -47,6 +47,18 @@ class MasksWithoutAValueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["nodes"][:2], STORED["nodes"])
         self.assertEqual(saved["nodes"][2]["params"], {"url": URL_READ, "servers": [{"host": "a"}]})
 
+    async def test_the_audit_log_is_told_what_an_ai_did(self):
+        await server.update_workflow("w", name="Renamed")
+        self.assertEqual(self.cloud.put.await_args.kwargs["json"], {"name": "Renamed", "audit": {"app": True}})
+        await server.create_workflow("New")
+        self.assertEqual(self.cloud.post.await_args.kwargs["json"], {"name": "New", "audit": {"app": True}})
+        # A run spends credits: started or cancelled by an AI, it is not the person's own.
+        await server.submit_run("w")
+        self.assertEqual(self.cloud.post.await_args.kwargs["json"], {"workflowId": "w", "audit": {"app": True}})
+        await server.cancel_run("run-1")
+        self.assertEqual(self.cloud.post.await_args.args, ("/api/runs/run-1/cancel",))
+        self.assertEqual(self.cloud.post.await_args.kwargs["json"], {"audit": {"app": True}})
+
     async def test_a_changed_id_and_a_moved_value_are_refused(self):
         renamed, moved = await self.read(), await self.read()
         renamed["nodes"][0]["id"] = "download"

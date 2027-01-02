@@ -532,6 +532,7 @@
   white-space: nowrap;
   font-family: var(--font-mono);
 }
+.bio-node-preview-bar > .bio-node-preview-name { flex: 1; min-width: 0; color: var(--muted); font-size: 10px; }
 /* As tall before the picture is there, and when it does not come: what stands
    below the step must not move. */
 .bio-node-preview-picture {
@@ -545,6 +546,24 @@
   border-radius: 6px;
   background: var(--surface-2);
 }
+.bio-node-preview-body { display: flex; flex-direction: column; }
+/* Folded, it takes back the space in front of it. */
+.bio-node-preview-body:empty { margin-top: -4px; }
+/* The first rows or lines. A table has its room before it is there, with the
+   line below it; one of fewer rows keeps that room. */
+.bio-node-preview-start { display: flex; flex-direction: column; gap: 4px; cursor: zoom-in; }
+.bio-node-preview-start[data-rows] { height: 132px; }
+.bio-node-preview-start[data-rows] .bio-node-preview-footer { flex: none; }
+.bio-node-preview-start[data-waits] {
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 60px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  cursor: default;
+}
+.bio-node-preview-start[data-waits] .bio-node-preview-chip { align-self: center; }
 .bio-node-preview-img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
 .bio-node-preview-note { padding: 0 8px; color: var(--text); font-size: 10px; text-align: center; }
 .bio-node-preview-picture .bio-node-preview-chip { align-self: center; }
@@ -556,6 +575,10 @@
   color: var(--text);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
+}
+/* The path of the only file, as in the rows of outputs: while the pointer or the keyboard is there. */
+@media (hover: hover) {
+  .bio-node-preview-bar:not(:hover, :focus-within) .bio-node-preview-copy { opacity: 0; }
 }
 .bio-node-preview-open,
 .node-run-output-copy {
@@ -601,8 +624,10 @@
   line-height: 1.4;
   white-space: pre;
 }
+/* No background and no part of it that stays in place: with one of these the
+   browser paints each table on its own, and sixty of them slow the canvas. */
 .bio-node-preview-table-wrap {
-  max-height: 120px;
+  min-height: 0;
   overflow: auto;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -624,7 +649,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.bio-node-preview-table th { color: var(--muted); position: sticky; top: 0; background: var(--surface); }
+.bio-node-preview-table th { color: var(--muted); }
+/* Something that scrolls costs while the canvas moves, so only what the pointer is on does. */
+@media (hover: hover) {
+  .bio-node-preview:not(:hover) :is(.bio-node-preview-table-wrap, .bio-node-preview-text) { overflow: hidden; }
+}
 .bio-node-preview-footer {
   font-size: 9px;
   color: var(--muted);
@@ -801,6 +830,7 @@
   font: inherit;
   cursor: pointer;
 }
+.node-run-output-size { flex: none; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .node-run-output-chip:hover,
 .node-run-output:hover .node-run-output-value { color: var(--accent-dark); }
 .node-run-error {

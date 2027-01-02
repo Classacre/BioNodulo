@@ -29,6 +29,19 @@ type ChatFrame = {
   answersWithHeight?: boolean;
   theme?: 'light' | 'dark';
 };
+/** What was done to the workflow, newest first. */
+const AUDIT = [
+  { id: 'e5', at: '2026-10-01T09:30:00Z', action: 'run_submit', person: 'Fixture researcher', mine: true, app: 'ChatGPT', assistant: true, notes: [], changes: null, runId: 'r1' },
+  { id: 'e4', at: '2026-10-01T09:20:00Z', action: 'update', person: 'Fixture researcher', mine: true, app: 'ChatGPT', assistant: true, notes: [], runId: null, changes: {
+    added: [{ id: 'normalize', type: 'normalize_data' }, { id: 'gone', type: 'merge_tables', title: 'Put both tables together' }], removed: [],
+    changed: [{ id: 'input', type: 'input_file', params: ['file', 'source'] }], linksAdded: 2, linksRemoved: 0, moved: 0 } },
+  { id: 'e3', at: '2026-10-01T09:00:00Z', action: 'update', person: 'Fixture researcher', mine: true, app: 'ChatGPT', assistant: false, notes: [], runId: null, changes: {
+    added: [], removed: [], changed: [], linksAdded: 0, linksRemoved: 0, moved: 2 } },
+  { id: 'e2', at: '2026-09-30T15:00:00Z', action: 'update', person: 'Ada Lovelace', mine: false, app: null, assistant: true, notes: [], runId: null, changes: {
+    added: [], removed: [], changed: [{ id: 'normalize', type: 'normalize_data', params: ['method'] }], linksAdded: 0, linksRemoved: 0, moved: 0 } },
+  { id: 'e1', at: '2026-09-30T14:00:00Z', action: 'create', person: 'Ada Lovelace', mine: false, app: null, assistant: false, notes: [], changes: null, runId: null },
+];
+
 /** What a chat gives the frame before the app has asked for a height. */
 const FIRST_FRAME = 150;
 
@@ -60,6 +73,9 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
   let rejectNextSave = false;
   let rejectNextSubmit = false;
   let runReads = 0;
+  // The runs the conversation has started without the editor, newest first; `finish` ends them.
+  const chatRuns: Json[] = [];
+  let chatRunsEnded = false;
   const cloudFiles = [{ key: 'uploads/team-fixture/id__counts.tsv', name: 'counts.tsv', size: 42, updatedAt: '2026-10-01T00:00:00Z', url: 'https://outputs.example.org/counts.tsv' }];
 
   await page.context().addInitScript(() => {
@@ -94,6 +110,13 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
     if (surface === 'website') {
       if (method === 'GET' && path === '/api/me') return envelope(account);
       if (method === 'GET' && path === '/api/workflows') return envelope([...priorRows.values(), row].map(item => ({ id: item.id, name: item.name, description: item.description, updatedAt: item.updatedAt })));
+      if (method === 'GET' && path.endsWith('/audit')) {
+        return envelope({ entries: url.searchParams.get('assistant') ? AUDIT.filter(entry => entry.assistant) : AUDIT, next: null });
+      }
+      if (method === 'GET' && path.endsWith('/pulse')) {
+        const asked = path.split('/')[3] === row.id ? row : priorRows.get(path.split('/')[3]);
+        if (asked) return envelope({ updatedAt: asked.updatedAt, lastRunAt: chatRuns[0]?.createdAt ?? null });
+      }
       if (method === 'GET' && path.startsWith('/api/workflows/')) {
         const requestedId = path.slice('/api/workflows/'.length);
         if (requestedId === row.id) return envelope(row);
@@ -118,6 +141,31 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
       if (method === 'POST' && path === '/api/files/complete') {
         cloudFiles.push({ key: String(body.key), name: 'staged.tsv', size: 13, updatedAt: '2026-10-01T00:00:03Z', url: 'https://outputs.example.org/staged.tsv' });
         return envelope({ key: body.key });
+      }
+      if (method === 'GET' && path === '/api/runs' && url.search === '?view=summary') {
+        return envelope(chatRuns.map(run => ({ ...run, status: chatRunsEnded ? 'completed' : 'running' })));
+      }
+      const chatRun = chatRuns.find(run => path.startsWith(`/api/runs/${run.id}`));
+      if (method === 'GET' && chatRun) {
+        const status = chatRunsEnded ? 'completed' : 'running';
+        const step = (seq: number, type: string, node: string) => ({ seq, type, payload: { node_id: node }, createdAt: '2026-10-01T01:00:01Z' });
+        const events = [step(1, 'node_start', 'input'), step(2, 'node_complete', 'input'), step(3, 'node_start', 'normalize'),
+          ...(chatRunsEnded ? [step(4, 'node_complete', 'normalize')] : [])]
+          .filter(event => event.seq > Number(url.searchParams.get('after_seq') ?? 0));
+        if (path.endsWith('/events')) return envelope({ events, nextAfterSeq: events.at(-1)?.seq ?? Number(url.searchParams.get('after_seq') ?? 0), truncated: false });
+        const result = (name: string, size: number) => ({ key: `${teamId}/${chatRun.id}/normalize/${name}`, name, size, url: `https://outputs.example.org/${name}` });
+        const executed = JSON.stringify(row.definition);
+        if (path.endsWith('/outputs')) {
+          return envelope({ outputs: [result('result.tsv', 23), result('plot.png', PLOT.length * 0.75),
+            { ...result('bionodulo-workflow.json', executed.length), key: `${teamId}/${chatRun.id}/ro-crate/workflow/bionodulo-workflow.json` }] });
+        }
+        if (path.endsWith('/outputs/start')) {
+          if (url.searchParams.get('key')!.endsWith('.json')) return envelope({ kind: 'text', text: executed, cut: false, size: executed.length });
+          return envelope(url.searchParams.get('key')!.endsWith('.png') ? { kind: 'image', type: 'image/png', base64: PLOT, size: PLOT.length * 0.75 }
+            : { kind: 'text', text: 'gene\tcount\nTP53\t12\nMYC\t900\n', cut: false, size: 23 });
+        }
+        return json({ ...chatRun, status, logs: '', logsLength: 0, errorMessage: null, outputLocation: null, completedAt: chatRunsEnded ? '2026-10-01T01:00:09Z' : null,
+          workflowContext: { schemaVersion: 1, workflowName: chatRun.workflowName, executionNodeIds: ['input', 'normalize'] } });
       }
       if (method === 'POST' && path === '/api/runs') {
         if (rejectNextSubmit) { rejectNextSubmit = false; return json({ success: false, error: 'Submission outcome unknown' }, 502); }
@@ -200,6 +248,12 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
     app, calls, requests, unknown, browserApi, browserSockets, protocol, resourceHtml,
     row: () => row,
     externalEdit: (name: string) => { row = { ...row, name, updatedAt: `2026-10-01T00:00:${String(++revision).padStart(2, '0')}.000Z` }; },
+    /** The conversation runs a saved workflow with the server's submit_run: no message of it reaches the editor. */
+    runFromChat: (id: string, workflow: { id: string; name: string }) => {
+      chatRuns.unshift({ id, workflowId: workflow.id, workflowName: workflow.name, createdAt: '2026-10-01T01:00:00Z', startedAt: '2026-10-01T01:00:00Z', durationMs: null, creditsUsed: null, mine: true });
+    },
+    finishRunsFromChat: () => { chatRunsEnded = true; },
+    saveElsewhere: (id: string, name: string) => { priorRows.set(id, { ...initialRow(), id, name }); },
     conflictNextSave: () => { rejectNextSave = true; },
     failNextSubmission: () => { rejectNextSubmit = true; },
     frameHeight: () => page.locator('iframe').evaluate(frame => frame.getBoundingClientRect().height),
@@ -274,14 +328,24 @@ test('canvas changes use cloud autosave and preserve the full library', async ({
 
 test('remote revision conflict preserves the other editor\'s saved workflow', async ({ page }) => {
   const f = await fixture(page);
-  f.externalEdit('Remote collaborator version');
+  const pulses = () => f.requests.filter(request => request.path === `/api/workflows/${workflowId}/pulse`).length;
+  await expect.poll(pulses).toBeGreaterThan(0);
   await f.app.locator('.workflow-tabs .wf-tab.active').dblclick();
   const name = f.app.locator('.workflow-tabs .wf-tab.active input');
   await name.fill('My conflicting edit');
+  // Saved while the name is being typed, and the editor hears of it: it waits with the newer version.
+  f.externalEdit('Remote collaborator version');
+  const before = pulses();
+  await expect.poll(pulses, { timeout: 13_000 }).toBeGreaterThan(before);
+  await page.waitForTimeout(1_500);
   await name.press('Enter');
-  await expect.poll(() => f.requests.filter(r => r.surface === 'website' && r.method === 'PUT' && r.path === `/api/workflows/${workflowId}`).length, { timeout: 12_000 }).toBeGreaterThan(0);
+  // Both stay: the person is asked, and nothing is saved over the other one in the meantime.
+  await f.app.locator('.island-pill').click();
+  await expect(f.app.getByRole('button', { name: 'Load latest' })).toBeVisible({ timeout: 13_000 });
+  await expect(f.app.getByRole('button', { name: 'Save mine as a copy' })).toBeVisible();
+  await expect(f.app.locator('.workflow-tabs')).toContainText('My conflicting edit');
+  await page.waitForTimeout(3_000);
   expect(f.row().name).toBe('Remote collaborator version');
-  await expect(f.app.locator('.app-shell')).toContainText(/conflict|failed|retry|save/i);
   expect(f.browserApi).toEqual([]);
   expect(f.unknown).toEqual([]);
 });
@@ -335,18 +399,48 @@ test('full App export and structural import use the cloud editor adapter', async
   expect(f.unknown).toEqual([]);
 });
 
-test('full App assistant sends workflow context and text to the MCP host', async ({ page }) => {
+test('the chat is the assistant, so the editor inside it offers none', async ({ page }) => {
   const f = await fixture(page);
-  await f.app.getByRole('button', { name: /^AI Assistant/ }).click();
-  const prompt = f.app.getByPlaceholder('Ask your host AI about this workflow...');
-  await prompt.fill('Explain these normalization steps');
-  await f.app.locator('.ai-input-row').getByRole('button', { name: /Send/ }).click();
-  await expect.poll(() => f.protocol.some(item => item.method === 'ui/message')).toBe(true);
-  expect(f.protocol.some(item => item.method === 'ui/update-model-context')).toBe(true);
+  await expect(f.app.getByRole('button', { name: /^Run/ }).first()).toBeVisible();
+  await expect(f.app.getByRole('button', { name: /AI Assistant/ })).toHaveCount(0);
+  await f.app.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Control+Shift+A');
+  await expect(f.app.locator('.ai-input-row')).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  const palette = f.app.getByRole('dialog', { name: 'Command palette' });
+  await palette.locator('input').first().fill('audit log');
+  await expect(palette.getByText('Audit log', { exact: true })).toBeVisible();
+  await palette.locator('input').first().fill('AI assistant');
+  await expect(palette.getByText(/AI assistant$/i)).toHaveCount(0);
   expect(f.requests.some(request => request.path.startsWith('/api/ai/'))).toBe(false);
-  expect(f.browserApi).toEqual([]);
   expect(f.unknown).toEqual([]);
 });
+
+for (const [width, theme] of [[1280, 'light'], [700, 'dark']] as const) {
+  test(`the audit log tells what an AI did from what a person did, at ${width} pixels, ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    const f = await fixture(page, { chat: { theme, height: 860 } });
+    await f.app.locator('.app-menu-button').click();
+    await f.app.getByRole('menu', { name: 'Menu', exact: true }).getByRole('menuitem', { name: 'File', exact: true }).hover();
+    await f.app.getByRole('menu', { name: 'File', exact: true }).getByRole('menuitem', { name: 'Audit log' }).click();
+    const sheet = f.app.getByRole('dialog', { name: 'Audit log' });
+    await expect(sheet.getByRole('listitem')).toHaveCount(5);
+    await expect(sheet.getByRole('listitem').nth(1)).toContainText('AI: ChatGPT');
+    await expect(sheet.getByRole('listitem').nth(1)).toContainText('Added Normalize Data and Put both tables together');
+    await expect(sheet.getByRole('listitem').nth(2)).toContainText('in ChatGPT');
+    await expect(sheet.getByRole('listitem').nth(2)).not.toContainText('AI:');
+    // Nothing is cut off, and nothing reaches past the sheet.
+    const overflow = await sheet.evaluate(element => [...element.querySelectorAll('*')].filter(child => child.getBoundingClientRect().right > element.getBoundingClientRect().right + 1).length);
+    expect(overflow).toBe(0);
+    await page.screenshot({ path: testInfo.outputPath(`audit-${width}-${theme}.png`) });
+    await sheet.getByRole('button', { name: 'AI only' }).click();
+    await expect(sheet.getByRole('listitem')).toHaveCount(3);
+    await sheet.getByRole('button', { name: 'Normalize Data', exact: true }).first().click();
+    await expect(sheet).toHaveCount(0);
+    expect(f.unknown).toEqual([]);
+  });
+}
 
 test('Workspace exposes team cloud files without local filesystem calls', async ({ page }) => {
   const f = await fixture(page);
@@ -391,6 +485,73 @@ test('initial host run context resumes the saved run without a new submission', 
   await expect(f.app.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
   expect(f.requests.filter(request => request.path === '/api/runs' && request.method === 'POST')).toEqual([]);
   expect(f.browserApi).toEqual([]);
+  expect(f.unknown).toEqual([]);
+});
+
+/** A small plot, as the website sends one into a chat, where no bytes travel. */
+const PLOT = readFileSync(new URL('../../templates/r_visualization_pipeline.png', import.meta.url)).toString('base64');
+const CHAT_RUN = '66666666-6666-4666-8666-666666666666';
+
+test('a run the conversation starts lights up the steps of the open workflow, and leaves its results there', async ({ page }, testInfo) => {
+  const f = await fixture(page);
+  const step = (id: string) => f.app.locator(`.bio-node[data-node-id="${id}"]`);
+  await expect.poll(() => f.requests.filter(request => request.path === '/api/runs?view=summary').length).toBeGreaterThan(0);
+  f.runFromChat(CHAT_RUN, f.row());
+
+  await expect(step('normalize')).toHaveAttribute('data-status', 'running', { timeout: 20_000 });
+  await expect(step('input')).toHaveAttribute('data-status', 'completed');
+  await page.screenshot({ path: testInfo.outputPath('chat-run-going.png') });
+  // The canvas shows it; no panel opens over it and nothing has to be pressed.
+  await expect(f.app.getByRole('complementary', { name: 'History' })).toHaveCount(0);
+
+  f.finishRunsFromChat();
+  await expect(step('normalize')).toHaveAttribute('data-status', 'completed', { timeout: 20_000 });
+  // Its picture stands on the step, then the rows of its table, both through the host.
+  await expect(step('normalize').getByRole('img', { name: 'plot.png' })).toBeVisible();
+  await expect.poll(() => step('normalize').locator('.bio-node-preview-img').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await f.show('fullscreen');
+  // The run executed the workflow as it is open here, and the chat could read that.
+  await expect(step('normalize').locator('.bio-node-preview')).not.toHaveAttribute('data-unchecked');
+  // What is not compared with the open workflow yet is hidden for a moment.
+  await page.waitForTimeout(1_200);
+  await page.screenshot({ path: testInfo.outputPath('chat-run-done.png') });
+  await step('normalize').getByRole('button', { name: 'Next result' }).click();
+  await expect(step('normalize').getByRole('cell', { name: 'TP53' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('chat-run-table.png') });
+  await step('normalize').getByRole('cell', { name: 'TP53' }).click();
+  await expect(f.app.getByRole('dialog').getByRole('cell', { name: 'MYC' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  expect(f.requests.filter(request => request.path === '/api/runs' && request.method === 'POST')).toEqual([]);
+  expect(f.browserApi).toEqual([]);
+  expect(f.unknown).toEqual([]);
+});
+
+test('an empty canvas goes to the workflow the conversation runs', async ({ page }, testInfo) => {
+  const f = await fixture(page, { emptyWorkflow: true });
+  const other = '77777777-7777-4777-8777-777777777777';
+  await expect.poll(() => f.requests.filter(request => request.path === '/api/runs?view=summary').length).toBeGreaterThan(0);
+  f.saveElsewhere(other, 'Protein structures');
+  f.runFromChat(CHAT_RUN, { id: other, name: 'Protein structures' });
+
+  await expect(f.app.locator('.workflow-tabs')).toContainText('Protein structures', { timeout: 20_000 });
+  await expect(f.app.locator('.bio-node[data-node-id="normalize"]')).toHaveAttribute('data-status', 'running', { timeout: 20_000 });
+  await page.screenshot({ path: testInfo.outputPath('chat-run-empty-canvas.png') });
+  expect(f.unknown).toEqual([]);
+});
+
+test('with another workflow open, a notice leads to the run the conversation started', async ({ page }, testInfo) => {
+  const f = await fixture(page);
+  const other = '77777777-7777-4777-8777-777777777777';
+  await expect.poll(() => f.requests.filter(request => request.path === '/api/runs?view=summary').length).toBeGreaterThan(0);
+  f.saveElsewhere(other, 'Protein structures');
+  f.runFromChat(CHAT_RUN, { id: other, name: 'Protein structures' });
+
+  await expect(f.app.getByText('A run of Protein structures was started')).toBeVisible({ timeout: 20_000 });
+  await page.screenshot({ path: testInfo.outputPath('chat-run-notice.png') });
+  await expect(f.app.locator('.workflow-tabs')).not.toContainText('Protein structures');
+  await f.app.getByRole('button', { name: 'Show', exact: true }).click();
+  await expect(f.app.locator('.workflow-tabs')).toContainText('Protein structures');
+  await expect(f.app.locator('.bio-node[data-node-id="normalize"]')).toHaveAttribute('data-status', 'running', { timeout: 20_000 });
   expect(f.unknown).toEqual([]);
 });
 

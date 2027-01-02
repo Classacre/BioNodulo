@@ -406,7 +406,7 @@ describe('a file of the cloud', () => {
   });
 
   it.each([
-    [{ ...result, size: 3 * 1024 * 1024 }, /2 MiB preview limit/],
+    [{ ...result, name: 'report.html', key: `${TEAM}/run-1/step/report.html`, size: 3 * 1024 * 1024 }, /2 MiB preview limit/],
     [{ ...result, name: 'reads.bam', key: `${TEAM}/run-1/step/reads.bam` }, /^A result of this kind cannot be shown here/],
   ])('says without asking what the website does not show', async (file, sentence) => {
     open(file, hostedConfig);

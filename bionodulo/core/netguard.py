@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import socket
 from typing import TYPE_CHECKING, Any, Callable, Coroutine
 from urllib.parse import urlparse
@@ -114,6 +115,28 @@ def _check_addresses(host: str, infos: list[Any], allow_private: bool | None) ->
         else:
             remedy = f"It is {kind}, which is never allowed."
         raise ValueError(f"Refusing to connect to non-public address {ip} for host {host!r}. {remedy}")
+
+
+_PUBLIC_NAME = re.compile(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.[a-z][a-z0-9-]*\.?")
+_INSIDE_NAMES = ("localhost", "local", "internal", "lan", "home.arpa")
+
+
+def reads_as_public(url: str) -> bool:
+    """Whether the host of *url* is written like one of the internet, for who cannot ask :func:`assert_safe_url`.
+
+    Nothing is looked up, so a name that leads inside passes. A host in any
+    other writing does not, such as 127.1 or one with an escaped letter,
+    because programs read these in different ways.
+    """
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return False
+    if re.fullmatch(r"\d+(?:\.\d+){3}", host):
+        return _non_public_kind(host) is None
+    return _PUBLIC_NAME.fullmatch(host) is not None and not f".{host.rstrip('.')}".endswith(
+        tuple(f".{name}" for name in _INSIDE_NAMES)
+    )
 
 
 def assert_safe_url(

@@ -47,6 +47,7 @@ class EnsemblGeneLookupNode(BaseNode):
     """Lookup one Ensembl gene and optionally its orthologues."""
 
     NODE_ID = "ensembl_gene_lookup"
+    ONLINE_SERVICE = "Ensembl"
     DISPLAY_NAME = "Ensembl Gene Lookup"
     CATEGORY = "databases"
     DESCRIPTION = "Lookup an Ensembl gene by symbol or stable ID through Ensembl REST."

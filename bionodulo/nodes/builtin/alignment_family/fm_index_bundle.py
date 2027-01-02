@@ -84,8 +84,8 @@ def find_index_bundle(
     candidates: list[IndexBundle] = []
     for suffixes in suffix_families:
         lead_suffix = suffixes[0]
-        for item in sorted(directory.iterdir()):
-            if not item.is_file() or not item.name.endswith(lead_suffix):
+        for item in sorted(directory.glob(f"*{lead_suffix}")):
+            if not item.is_file():
                 continue
             prefix = Path(str(item)[: -len(lead_suffix)])
             if _is_complete(prefix, suffixes):

@@ -8,12 +8,10 @@ import type { RoomContent } from '../../collab/yjsDoc';
 import type { Workflow } from '../../types';
 import { apiGet, ApiError } from '../../api/client';
 import { streamAIChat, type AIChatStep } from '../../api/aiChat';
-import { getCommandContext } from '../../commands/context';
 import { promptDialog } from '../../state/dialogs';
 import { logError } from '../../state/logging';
 import { toast } from '../ui';
 import { renderMarkdownToHtml } from '../../utils/markdown';
-import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
@@ -32,17 +30,16 @@ import {
   type RunProposalOutcome,
   type SkillSummary,
 } from '../../utils/aiAssistant';
-import { hideSecrets } from '../../utils/secretInputs';
+import { ChatWorkNote } from '../../features/auditLog/ChatWorkNote';
 import { AssistantDataNote } from './AssistantDataNote';
+import { answerParts, AssistantWork, shownJson } from './AssistantWork';
 import {
   holdRunProposalDecisions,
   markRunProposalLive,
   RunProposalCard,
   runProposalDecision,
-  runProposalState,
   useRunProposals,
   type RetryRun,
-  type RunProposalState,
 } from './AssistantRunProposal';
 import '../../i18n/locales/en-surfaces/aiWorkflow';
 
@@ -357,20 +354,6 @@ function historyContent(turn: ChatTurn): string {
     .filter(Boolean).join('\n\n').slice(0, MAX_MESSAGE_CHARS);
 }
 
-function toolResultState(step: ChatStep): 'completed' | 'error' | 'cancelled' {
-  const inner = step.result?.result;
-  if (step.result?.status === 'cancelled' ||
-      (inner && typeof inner === 'object' && (inner as Record<string, unknown>).status === 'cancelled')) {
-    return 'cancelled';
-  }
-  return step.status === 'error' ? 'error' : 'completed';
-}
-
-function displayToolName(name: string | undefined, fallback: string): string {
-  const spaced = (name || fallback).replace(/[_-]+/g, ' ').trim();
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
-}
-
 function createSession(name: string, greeting: string): ChatSession {
   return {
     id: makeId(),
@@ -438,27 +421,22 @@ function usePublishedReply(sending: boolean, hidden: boolean): void {
 export default function AIWorkflowModal(props: AIWorkflowModalProps) {
   const config = useAtomValue(cloudConfigAtom);
   const invite = useAtomValue(cloudInviteSessionAtom);
-  const mcpRuntime = getMcpRuntime();
   const guestInvite = invite && !invite.member;
   const privacyScope = resolveBrowserStorageScope(config, Boolean(guestInvite));
-  const storageKey = mcpRuntime ? null : browserStorageKey(STORAGE_KEY, privacyScope);
+  const storageKey = browserStorageKey(STORAGE_KEY, privacyScope);
   let scope = privacyScope.identity;
-  const invitationContext = guestInvite ? `${contextId(invite)}:${invite.workflowId}:${props.workflow.id || ''}` : 'member';
-  if (mcpRuntime) scope = `mcp:${contextId(mcpRuntime)}:${scope}:${invitationContext}`;
-  else if (guestInvite) scope = `invite:${invitationContext}:${scope}`;
-  return <AIWorkflowSession key={storageKey || scope} {...props} storageKey={storageKey} mcpRuntime={mcpRuntime} />;
+  if (guestInvite) scope = `invite:${contextId(invite)}:${invite.workflowId}:${props.workflow.id || ''}:${scope}`;
+  return <AIWorkflowSession key={storageKey || scope} {...props} storageKey={storageKey} />;
 }
 
 function AIWorkflowSession({
-  workflow, workflowTabs, onShowWorkflow, onClose, onApplyWorkflow, onRetryRun, storageKey, mcpRuntime, presentationHidden = false,
+  workflow, workflowTabs, onShowWorkflow, onClose, onApplyWorkflow, onRetryRun, storageKey, presentationHidden = false,
   drawerRef, maxDrawerWidth,
 }: AIWorkflowModalProps & {
   storageKey: string | null;
-  mcpRuntime: ReturnType<typeof getMcpRuntime>;
 }) {
   const { t } = useTranslation();
   const [sessions, setSessions] = useState<ChatSession[]>(() => {
-    if (mcpRuntime) return [createSession('Host AI', 'Send a prompt to your MCP host. Replies appear in the host chat.')];
     const saved = withRunProposalDecisions(loadSessions(storageKey, t('aiWorkflow.generation.interrupted')));
     return saved.length > 0 ? saved : [createSession(t('aiWorkflow.defaultSessionName'), t('aiWorkflow.greeting'))];
   });
@@ -623,6 +601,7 @@ function AIWorkflowSession({
       turns: session.turns.map(turn => turn.streaming ? {
         ...turn,
         streaming: false,
+        lastActivityAt: Date.now(),
         steps: [...(turn.steps || []), { type: 'status', content: t('aiWorkflow.generation.stopped') } as ChatStep],
       } : turn),
     } : session));
@@ -825,19 +804,6 @@ function AIWorkflowSession({
     };
     const history = historyTurns.map(turn => ({ role: turn.role, content: historyContent(turn) }));
     try {
-      if (mcpRuntime) {
-        updateTurn(turn => ({
-          ...turn,
-          steps: [{ type: 'status', content: 'Sending to host AI…', status: 'running' }],
-        }));
-        await mcpRuntime.sendMessage(userMsg, workflow);
-        updateTurn(turn => ({
-          ...turn,
-          streaming: false,
-          steps: [{ type: 'status', content: 'Sent to host AI. Continue in the host chat.', status: 'completed' }],
-        }));
-        return;
-      }
       let terminalError = false;
       await streamAIChat({
         message: userMsg,
@@ -889,6 +855,7 @@ function AIWorkflowSession({
       updateTurn(turn => ({
         ...turn,
         streaming: false,
+        lastActivityAt: Date.now(),
         isError: !stopped,
         steps: turn.steps?.some(step => step.type === 'error')
           ? turn.steps
@@ -900,10 +867,10 @@ function AIWorkflowSession({
         setSending(false);
       }
     }
-  }, [activeSessionId, turns, workflow, t, mcpRuntime, storageKey]);
+  }, [activeSessionId, turns, workflow, t, storageKey]);
 
   const send = useCallback(async () => {
-    if ((!input.trim() && (!attachments.length || mcpRuntime)) || sending) return;
+    if ((!input.trim() && !attachments.length) || sending) return;
     const userMsg = input.trim();
     if (userMsg.length > MAX_MESSAGE_CHARS) {
       toast.error(t('aiWorkflow.input.messageTooLong', { limit: MAX_MESSAGE_CHARS.toLocaleString() }));
@@ -928,7 +895,7 @@ function AIWorkflowSession({
     );
 
     await sendChat(userMsg, currentAttachments);
-  }, [input, attachments, sending, activeSessionId, sendChat, mcpRuntime, t]);
+  }, [input, attachments, sending, activeSessionId, sendChat, t]);
 
   const stop = useCallback(() => {
     inFlightRef.current?.abort();
@@ -1021,7 +988,6 @@ function AIWorkflowSession({
 
   const handleInputChange = useCallback((value: string) => {
     setInput(value);
-    if (mcpRuntime) return;
     if (value.startsWith('/')) {
       setSkillQuery(value.slice(1));
       setSkillIndex(0);
@@ -1032,7 +998,7 @@ function AIWorkflowSession({
     } else if (skillQuery !== null) {
       setSkillQuery(null);
     }
-  }, [skillQuery, mcpRuntime]);
+  }, [skillQuery]);
 
   const selectSkill = useCallback((skill: SkillSummary) => {
     setInput(`/${skill.name} `);
@@ -1194,7 +1160,7 @@ function AIWorkflowSession({
   const renderHeader = (inPopout: boolean) => (
     <div className="ai-drawer-header">
       <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        {!inPopout && !mcpRuntime && (
+        {!inPopout && (
           <button
             ref={sessionsButtonRef}
             className="btn btn-icon btn-sm"
@@ -1223,8 +1189,44 @@ function AIWorkflowSession({
     </div>
   );
 
+  /** One answer: what the assistant said, then what needs the person, then the fold. */
+  const renderSteps = (turn: ChatTurn, steps: ChatStep[]) => {
+    const streaming = Boolean(turn.streaming);
+    const { said, needed, work } = answerParts(steps);
+    const until = streaming ? now : turn.lastActivityAt;
+    const renderStep = ([step, index]: [ChatStep, number]) => {
+      const proposedRun = runProposalOf(step);
+      if (proposedRun) return renderRunProposal(step, proposedRun, index);
+      return <StepRenderer
+        key={index}
+        step={step}
+        onApply={handleApply}
+        applyDisabled={sending}
+        elsewhere={step.type === 'propose_changes' ? proposalElsewhere(step, workflow.id, workflowTabs) : null}
+        onShowWorkflow={onShowWorkflow}
+      />;
+    };
+    return (
+      <div className="ai-steps">
+        {said.map(renderStep)}
+        {needed.map(renderStep)}
+        <AssistantWork
+          steps={steps}
+          work={work}
+          streaming={streaming}
+          seconds={turn.startedAt && until
+            ? Math.max(streaming ? 0 : 1, Math.floor((until - turn.startedAt) / 1000))
+            : undefined}
+          model={turn.model}
+          onStop={stop}
+        />
+      </div>
+    );
+  };
+
   const chatBody = (
     <div className="ai-drawer-body">
+      <ChatWorkNote workflowId={workflow.id || ''} />
       <div className="ai-chat-scroll">
         {turns.map(turn => (
           <div key={turn.id} className={`ai-turn ${turn.role}`}>
@@ -1242,7 +1244,7 @@ function AIWorkflowSession({
                 )}
               </div>
             ) : (
-              <div className={`ai-msg assistant ${turn.isError ? 'ai-error' : ''}`}>
+              <div className={`ai-msg assistant ${turn.steps ? 'has-work' : ''} ${turn.isError ? 'ai-error' : ''}`}>
                 {turn.isError && !turn.steps?.length ? (
                   <>
                     <Icon name="warning" size={14} className="ai-error-icon" />
@@ -1252,50 +1254,7 @@ function AIWorkflowSession({
                     </div>
                   </>
                 ) : turn.steps ? (
-                  <div className="ai-steps">
-                    {turn.streaming && (
-                      <div className="ai-activity-summary" role="status">
-                        <span className="ai-spinner" />
-                        <span>{turn.steps.length ? t('aiWorkflow.generation.active') : t('aiWorkflow.generation.queued')}</span>
-                        <span>{t('aiWorkflow.generation.elapsed', { seconds: Math.max(0, Math.floor((now - (turn.startedAt || now)) / 1000)) })}</span>
-                        <span>{t('aiWorkflow.generation.lastActivity', { seconds: Math.max(0, Math.floor((now - (turn.lastActivityAt || now)) / 1000)) })}</span>
-                        {!mcpRuntime && <button className="btn btn-sm btn-ghost" onClick={stop} title={t('aiWorkflow.generation.stopTitle')}>
-                          {t('aiWorkflow.generation.stop')}
-                        </button>}
-                      </div>
-                    )}
-                    {turn.steps.map((step, si) => {
-                      const proposedRun = runProposalOf(step);
-                      if (proposedRun) return renderRunProposal(step, proposedRun, si);
-                      return <StepRenderer
-                        key={si}
-                        step={step}
-                        onApply={handleApply}
-                        applyDisabled={sending}
-                        elsewhere={step.type === 'propose_changes' ? proposalElsewhere(step, workflow.id, workflowTabs) : null}
-                        onShowWorkflow={onShowWorkflow}
-                        statusOutcome={step.type === 'status' && step.status === 'running'
-                          ? (() => {
-                              const later = turn.steps?.slice(si + 1) || [];
-                              if (later.some(next => ['commentary', 'tool_call', 'reply', 'propose_changes'].includes(next.type))) return 'received';
-                              if (later.some(next => next.type === 'error')) return 'error';
-                              return turn.streaming ? undefined : 'ended';
-                            })()
-                          : undefined}
-                        toolOutcome={step.type === 'tool_call'
-                          ? (() => {
-                              const result = turn.steps?.find(later => later.type === 'tool_result' && later.id && later.id === step.id);
-                              if (!result) return undefined;
-                              // A run the assistant only proposed has not run: the row says where the person's decision stands.
-                              return runProposalOf(result)
-                                ? { proposal: runProposalState(result.runProposalKey, result.runProposalOutcome) }
-                                : toolResultState(result);
-                            })()
-                          : undefined}
-                      />;
-                    })}
-                    {!turn.streaming && !turn.isError && turn.model && <div className="ai-model-badge">{turn.model}</div>}
-                  </div>
+                  renderSteps(turn, turn.steps)
                 ) : (
                   <div
                     className="ai-markdown"
@@ -1316,7 +1275,7 @@ function AIWorkflowSession({
       {/* Quick prompt chips: only show when the conversation is empty (one
           primer assistant turn) and we're not mid-send. They let the user
           kick off a useful tool-using turn with one click. */}
-      {!mcpRuntime && turns.length <= 1 && !sending && (
+      {turns.length <= 1 && !sending && (
         <div className="ai-quick-prompts">
           {QUICK_PROMPTS.map(qp => (
             <button
@@ -1332,7 +1291,7 @@ function AIWorkflowSession({
       )}
       {/* Regenerate is offered after any assistant turn so the user can
           quickly retry without retyping the question. */}
-      {!mcpRuntime && !sending && turns.length > 1 && turns[turns.length - 1].role === 'assistant' && (
+      {!sending && turns.length > 1 && turns[turns.length - 1].role === 'assistant' && (
         <div className="ai-quick-prompts">
           <button className="ai-quick-prompt" onClick={regenerate} title={t('aiWorkflow.generation.regenerateTitle')}>
             ↻ {t(turns[turns.length - 1].isError ? 'aiWorkflow.generation.retry' : 'aiWorkflow.generation.regenerate')}
@@ -1370,35 +1329,34 @@ function AIWorkflowSession({
           ))}
         </div>
       )}
-      {/* In an MCP host the host's own AI answers. */}
-      {!mcpRuntime && <AssistantDataNote />}
       <div className="ai-input-row">
-        {!mcpRuntime && <button
+        <button
           className="btn btn-icon btn-sm"
           onClick={() => fileInputRef.current?.click()}
           title={t('aiWorkflow.input.attachFileTitle')}
         >
           <Icon name="paperclip" size={14} />
-        </button>}
-        {!mcpRuntime && <input
+        </button>
+        <input
           ref={fileInputRef}
           type="file"
           style={{ display: 'none' }}
           multiple
           onChange={handleFileSelect}
-        />}
-        <input
-          type="text"
-          className="text-input"
-          style={{ flex: 1 }}
-          value={input}
-          onChange={e => handleInputChange(e.target.value)}
-          onKeyDown={handleInputKeyDown}
-          onPaste={mcpRuntime ? undefined : handlePaste}
-          placeholder={t(mcpRuntime ? 'aiWorkflow.input.hostPlaceholder' : 'aiWorkflow.input.placeholder')}
-          disabled={sending}
         />
-        {sending && !mcpRuntime ? (
+        <AssistantDataNote>
+          <input
+            type="text"
+            className="text-input"
+            value={input}
+            onChange={e => handleInputChange(e.target.value)}
+            onKeyDown={handleInputKeyDown}
+            onPaste={handlePaste}
+            placeholder={t('aiWorkflow.input.placeholder')}
+            disabled={sending}
+          />
+        </AssistantDataNote>
+        {sending ? (
           <button className="btn btn-secondary" onClick={stop} title={t('aiWorkflow.generation.stopTitle')}>
             {t('aiWorkflow.generation.stop')}
           </button>
@@ -1492,26 +1450,11 @@ function AIWorkflowSession({
   );
 }
 
-/** What the row of a run tool says about a run the assistant proposed, by where the person's decision stands. */
-const PROPOSAL_ROW_TEXT: Record<RunProposalState, string> = {
-  waiting: 'aiWorkflow.steps.proposed',
-  started: 'aiWorkflow.steps.proposedStarted',
-  notNow: 'aiWorkflow.steps.proposedNotNow',
-  replaced: 'aiWorkflow.steps.proposedReplaced',
-  past: 'aiWorkflow.steps.proposedPast',
-};
-
-/** What a tool was given or answered as text, without the passwords and keys typed into the steps it holds. */
-function shownJson(value: unknown): string {
-  return JSON.stringify(hideSecrets(value, getCommandContext()?.services.nodeCatalog()), null, 2);
-}
-
-function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome, elsewhere = null, onShowWorkflow }: {
+/** A step that stays in sight: what the assistant said, or what the person has to act on or must know (answerParts). */
+function StepRenderer({ step, onApply, applyDisabled, elsewhere = null, onShowWorkflow }: {
   step: ChatStep;
   onApply: (step: ChatStep) => void;
-  toolOutcome?: ReturnType<typeof toolResultState> | { proposal: RunProposalState };
   applyDisabled?: boolean;
-  statusOutcome?: 'received' | 'error' | 'ended';
   /** A proposal made for another workflow than the one on screen: that one, and whether a tab holds it. */
   elsewhere?: (WorkflowTabRef & { open: boolean }) | null;
   onShowWorkflow?: (id: string) => void;
@@ -1522,16 +1465,7 @@ function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome
   switch (step.type) {
     case 'status':
       return <div className="ai-step-status">
-        <Icon name={statusOutcome === 'received' ? 'check' : statusOutcome === 'error' ? 'warning' : 'clock'} size={12} />
-        {statusOutcome === 'received' ? t('aiWorkflow.steps.modelReceived')
-          : statusOutcome === 'error' ? t('aiWorkflow.steps.modelFailed')
-            : statusOutcome === 'ended' ? t('aiWorkflow.steps.modelEnded') : step.content}
-      </div>;
-
-    case 'commentary':
-      return <div className="ai-step-commentary">
-        <strong>{t('aiWorkflow.steps.assistantUpdate')}</strong>
-        <div className="ai-markdown" dangerouslySetInnerHTML={{ __html: renderMarkdownToHtml(step.content) }} />
+        <Icon name="clock" size={12} /> {step.content}
       </div>;
 
     case 'error':
@@ -1539,42 +1473,6 @@ function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome
         <Icon name="warning" size={12} /> {t('aiWorkflow.error.backend', { message: step.content })}
         <div className="ai-error-hint">{t('aiWorkflow.error.hint')}</div>
       </div>;
-
-    case 'thinking':
-      return (
-        <div className="ai-step-thinking">
-          <button className="ai-step-toggle" onClick={() => setExpanded(!expanded)}>
-            <Icon name="lightbulb" size={12} />
-            {expanded ? t('aiWorkflow.steps.hideActivity') : t('aiWorkflow.steps.showActivity')}
-          </button>
-          {expanded && <pre className="ai-step-pre">{step.content}</pre>}
-        </div>
-      );
-
-    case 'tool_call':
-      return (
-        <div className="ai-step-tool-call">
-          <button className="ai-step-header ai-step-expand" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
-            <Icon name="settings" size={12} />
-            <span className="ai-step-name" title={step.name}>{displayToolName(step.name, t('aiWorkflow.steps.tool'))}</span>
-            <span className="ai-step-state">{t(typeof toolOutcome === 'object' ? PROPOSAL_ROW_TEXT[toolOutcome.proposal] : toolOutcome === 'cancelled' ? 'aiWorkflow.steps.cancelled' : toolOutcome === 'error' ? 'aiWorkflow.steps.failed' : toolOutcome ? 'aiWorkflow.steps.completed' : 'aiWorkflow.steps.running')}</span>
-          </button>
-          {expanded && <pre className="ai-step-pre">{shownJson(step.arguments)}</pre>}
-        </div>
-      );
-
-    case 'tool_result':
-      return (
-        <div className={`ai-step-tool-result ${step.status === 'error' ? 'failed' : ''}`}>
-          <button className="ai-step-header ai-step-expand" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
-            <Icon name={toolResultState(step) === 'completed' ? 'check' : 'warning'} size={12} />
-            <span className="ai-step-name" title={step.name}>{t('aiWorkflow.steps.toolResult', { name: displayToolName(step.name, t('aiWorkflow.steps.tool')) })}</span>
-            <span className="ai-step-state">{t(toolResultState(step) === 'cancelled' ? 'aiWorkflow.steps.cancelled' : toolResultState(step) === 'error' ? 'aiWorkflow.steps.failed' : 'aiWorkflow.steps.completed')}</span>
-            {typeof step.duration_ms === 'number' && <span>{(step.duration_ms / 1000).toFixed(1)}s</span>}
-          </button>
-          {expanded && <pre className="ai-step-pre">{shownJson(step.result)}</pre>}
-        </div>
-      );
 
     case 'propose_changes':
       return (
@@ -1631,8 +1529,6 @@ function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome
         </div>
       );
 
-    case 'reply':
-    case 'reply_delta':
     default:
       return (
         <div

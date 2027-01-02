@@ -39,6 +39,7 @@ class LiteLLMNode(BaseNode):
     """Shared pinned authority metadata for provider-backed nodes."""
 
     NODE_ID = ""
+    ONLINE_SERVICE = "the AI provider in its settings"
     REQUIRES_EXTERNAL_TOOLS = False
     REQUIRED_CONDA_PACKAGES = ["litellm"]
     VERSION = LITELLM_VERSION

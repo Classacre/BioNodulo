@@ -64,6 +64,7 @@
 }
 /* The margin keeps the slider's focus ring, which stands 8px out, clear of the words beside it. */
 .export-option input[type="range"] { width: 160px; margin: 0 6px; }
+.export-files .select-input { min-width: 0; max-width: 100%; flex: 1; }
 .export-option-value {
   min-width: 40px;
   color: var(--muted);

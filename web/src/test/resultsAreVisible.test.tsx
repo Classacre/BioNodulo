@@ -18,19 +18,23 @@ import { shortPaths, staleNodes, workflowLinksHashes, workflowParamsHashes } fro
 import { runFiles } from '../features/runs/runFiles';
 import { setLanguage } from '../i18n';
 import { htmlPreviewStateAtom } from '../state/lightboxAtoms';
+import { browserStorageScopeAtom } from '../state/ownership';
 import { canvasRunScopeAtom, runsAtom } from '../state/runs';
 import type { RunRecord, Workflow } from '../types';
+import { LOCAL_BROWSER_STORAGE_SCOPE } from '../utils/browserStorageScope';
 import { parseDelimitedPreview, readHeadPage, tableHead } from '../utils/fileHead';
 
 const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
 
 beforeEach(async () => {
   await setLanguage('en');
+  getDefaultStore().set(browserStorageScopeAtom, LOCAL_BROWSER_STORAGE_SCOPE);
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -132,7 +136,7 @@ describe('the start of a table', () => {
 });
 
 describe('a preview step', () => {
-  const page = (name: keyof typeof headPages) => readHeadPage(headPages[name], 5, 8);
+  const page = (name: keyof typeof headPages) => readHeadPage(headPages[name], false, 5, 8);
 
   it("shows rows and lines out of the engine's pages, and the name of the file they are of", () => {
     expect(page('table')).toEqual({
@@ -145,7 +149,28 @@ describe('a preview step', () => {
     expect(page('text, first lines')).toMatchObject({ lines: ['>seq1 a & b', 'ACGTA', '>seq2 a & b'], more: null });
     expect(page('head of a text')).toMatchObject({ title: 'genes.fasta' });
     expect(page('head of a packed file')).toMatchObject({ title: 'reads.bam', table: { header: [], rows: [['File', 'reads.bam'], ['Size', '64 B'], ['Type', 'binary .bam']] } });
-    expect(readHeadPage('<h1>MultiQC</h1><div><table><tr><td>1</td></tr></table></div>', 5, 8)).toBeNull();
+    expect(readHeadPage('<h1>MultiQC</h1><div><table><tr><td>1</td></tr></table></div>', false, 5, 8)).toBeNull();
+  });
+
+  it('does not count the rows of a page that was read in part, nor shows a row that broke off', () => {
+    const whole = headPages.table;
+    const at = (text: string) => whole.slice(0, whole.indexOf(text) + text.length);
+    expect(readHeadPage(at('<td>G8'), true, 5, 8)).toMatchObject({ more: null, table: { rows: { length: 5 } } });
+    const few = readHeadPage(at('<td>G3</td><td>s'), true, 5, 8);
+    expect(few?.more).toBeNull();
+    expect(few?.table?.rows.map(([gene]) => gene)).toEqual(['G1', 'G2']);
+    // Broken off among the names of the columns, nobody knows how many there are.
+    const names = `<title>wide.tsv</title><h1>wide.tsv - showing 5 data row(s)</h1><table><thead><tr>${'<th>name</th>'.repeat(20)}<th>na`;
+    expect(readHeadPage(names, true, 5, 8)?.moreColumns).toBeUndefined();
+  });
+
+  it('takes no page for one of the engine that only has its name', () => {
+    const table = '<table><tbody><tr><td>menu</td><td>Home</td></tr></tbody></table>';
+    for (const html of [
+      `<title>QC</title><h1>QC</h1><p>All is well.</p>${table}`, `<title>QC</title><h1>QC</h1>${table}<p>All is well.</p>`,
+      `<title>QC</title><h1>Another heading</h1>${table}`, `<title>QC</title>${table}`, `<h1>QC</h1>${table}`,
+    ]) expect(readHeadPage(html, false, 5, 8), html).toBeNull();
+    expect(readHeadPage(`<title>a  b.tsv</title><h1>a  b.tsv - showing 1 data row(s)</h1>${table}`, false, 5, 8)?.title).toBe('a b.tsv');
   });
 
   const store = getDefaultStore();
@@ -174,21 +199,40 @@ describe('a preview step', () => {
     draw([run({ view: '/runs/one/view/table.html' })]);
     expect(await screen.findByText('G1')).toBeInTheDocument();
     expect(screen.getByText('+3 more rows')).toBeInTheDocument();
-    expect(screen.queryByText('Preview available')).toBeNull();
+    expect(screen.queryByText('Open report')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Open genes.tsv' }));
     expect(store.get(htmlPreviewStateAtom)).toMatchObject({ title: 'genes.tsv', filename: 'table.html' });
   });
 
   it('keeps the page the engine makes of any file closed until it is asked for', async () => {
-    answers(headPages['head of a text']);
+    answers('>seq1\nACGT\n');
     draw([run({ view: '/runs/two/view/_head_preview/head_preview.html' }, { node_outputs: { view: { sequence: '/runs/two/view/genes.fasta' } } })]);
     const name = await screen.findByText('genes.fasta');
+    // Folded, it is not even read.
     expect(screen.queryByText(/>seq1/)).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(name);
-    expect(screen.getByText(/>seq1/)).toBeInTheDocument();
+    expect(await screen.findByText(/>seq1/)).toBeInTheDocument();
     // It opens the file itself, which Download then hands out under its name.
     fireEvent.click(screen.getByRole('button', { name: 'Open genes.fasta' }));
     expect(store.get(htmlPreviewStateAtom)).toMatchObject({ filename: 'genes.fasta', path: '/runs/two/view/genes.fasta' });
+  });
+
+  it("takes the lines from the engine's page where the app may not read the file, and names a page after its file when nothing else is known", async () => {
+    fetchMock.mockImplementation(async url => (url.includes('head_preview') ? new Response(headPages['head of a text']) : new Response(null, { status: 403 })));
+    const previews = { view: '/runs/far/view/_head_preview/head_preview.html' };
+    draw([run(previews, { node_outputs: { view: { sequence: '/data/genes.fasta' } } })]);
+    fireEvent.click(screen.getByRole('button', { name: /genes\.fasta/, expanded: false }));
+    expect(await screen.findByText(/>seq1/)).toBeInTheDocument();
+    cleanup();
+    // The page shows another file of the step than this one.
+    draw([run(previews, { run_id: 'other', node_outputs: { view: { sequence: '/data/reads.fasta' } } })]);
+    fireEvent.click(screen.getByRole('button', { name: /reads\.fasta/, expanded: false }));
+    expect(await screen.findByText('Could not load preview')).toBeInTheDocument();
+    cleanup();
+    draw([run(previews, { run_id: 'third' })]);
+    expect(await screen.findByText('genes.fasta')).toBeInTheDocument();
+    expect(screen.queryByText(/>seq1/)).toBeNull();
   });
 
   it('shows a JSON file the same way, and only a page of its own as a chip', async () => {
@@ -196,10 +240,10 @@ describe('a preview step', () => {
     draw([run({ view: '/runs/four/view/raw.json' })]);
     fireEvent.click(screen.getByRole('button', { name: /raw\.json/, expanded: false }));
     expect(await screen.findByText(/"a": 1/)).toBeInTheDocument();
-    expect(screen.queryByText('Preview available')).toBeNull();
+    expect(screen.queryByText('Open report')).toBeNull();
     cleanup();
     draw([run({ view: '/runs/four/view/multiqc_report.html' })]);
-    fireEvent.click(screen.getByText('Preview available'));
+    fireEvent.click(screen.getByText('Open report'));
     expect(store.get(htmlPreviewStateAtom)).toMatchObject({ filename: 'multiqc_report.html' });
   });
 

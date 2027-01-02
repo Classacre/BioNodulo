@@ -239,6 +239,42 @@ override `run` for what one of them does.
 
 A hook that runs in a worker thread must not touch the event loop.
 
+### The step in an exported pipeline
+
+An export to another pipeline language writes a step with its own command when a shell
+can do all that the step does. The export plays the hooks with files that only stand for
+the real ones and watches what the step asks
+(`bionodulo/converter/real_command.py`). These things go along:
+
+- a question whether an input or a result is there, is a folder, can be read or holds
+  anything. The pipeline asks it again, and stops where the answer is another one;
+- a file that `PREPARE_EXECUTION` links or copies into the step's folder, and a text
+  that it writes there from the inputs alone;
+- `packing_of` and `require_whole` of `bionodulo/nodes/packed_files.py`;
+- a command that changes its folder or asks for full paths.
+
+Every other step is run by BioNodulo: one that reads a file before its tool starts,
+makes another command out of what it finds there, looks at the time, the computer or the
+environment, or has a `run` of its own. What a class can say about itself so that it is
+not taken for one of these, each next to the code it speaks of:
+
+| Say | Of |
+| --- | --- |
+| `@only_runs_its_command` (`bionodulo/nodes/command_node.py`) | A `run` that calls `super().run` once, changes no input, and only names the outputs or writes into the log |
+| `@left_out_in_a_shell(answer)` (`bionodulo/nodes/in_shell.py`) | A check that reads a file only to say sooner what the tool stumbles over. Ask first whether the file is there and holds anything: this stays a check of the pipeline |
+| `FILES_IN_OUTPUTS(inputs)` | The names of the files in a folder that the tool makes, such as an index. `VERIFY_OUTPUTS` refuses the folder without one of them |
+| `OUTPUTS_BEFORE_THE_RUN(inputs, step_dir)` | What a `run` of its own hands on, when the inputs alone tell it. A tool behind the step can then keep its command |
+| `IN_A_SHELL(inputs, step_dir)` | What a step without a tool does, as commands of a shell: the input steps, a gate that stops the run, a value |
+
+In doubt say nothing: a pipeline that calls BioNodulo is right, and one with another
+result is not. `tests/converter/test_real_command.py` holds what these say against what
+the code does.
+
+Between two steps goes the folder that the step before has made, and nothing else.
+A file that a tool writes beside its input, such as an index, does not reach the
+next step: write it into the step's own folder and hand it on. The same holds for a
+path in a `STRING` input, which no export knows for a file: declare a file type.
+
 ## A step in Python
 
 A `BaseNode` has `async def run(self, **kwargs)`. `kwargs` holds the inputs and
@@ -503,6 +539,13 @@ out.
 
 A change that moves the environment of a shipped template needs a new committed
 lock in the same change. `make catalog-check` says so.
+
+### A step that asks a web service
+
+A step that fetches something by itself names the service in `ONLINE_SERVICE`, such as
+`"NCBI"`. The README of an exported pipeline lists these steps, because the computers of
+a cluster often have no internet. An address that a person types into a file input
+needs no such line (`tests/converter/test_portable.py`).
 
 ### R scripts and downloaded programs
 

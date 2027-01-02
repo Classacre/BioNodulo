@@ -26,6 +26,7 @@ import type {
   WorkflowWrite,
 } from '@bionodulo/contract';
 import type { Workflow } from '../types';
+import type { AuditFlags } from '../features/auditLog/saveMarks';
 import { cloudAccount, pauseAccountRenewal, renewAccountToken } from '../auth/authStorage';
 import { ROOM_PROTOCOL } from '../collab/config';
 import i18n from '../i18n';
@@ -58,7 +59,7 @@ export class FormerAccountRunError extends Error {}
 export class RenewalUnreachableError extends TypeError {}
 
 /** Bound run admission only. Aborting a response never proves no run exists. */
-async function submitRunRequest(workflowId: string, body: RunSubmit): Promise<RunSubmitted> {
+async function submitRunRequest(workflowId: string, body: RunSubmit & Audited): Promise<RunSubmitted> {
   const controller = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const request = (async () => {
@@ -96,7 +97,8 @@ async function submitRunRequest(workflowId: string, body: RunSubmit): Promise<Ru
 
 /** A website API failure that keeps the HTTP status (for example 404 for a deleted row). */
 export class WebsiteApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  /** `retryAfterMs`: how long a refusal for now asks the caller to wait, when it says. */
+  constructor(message: string, readonly status: number, readonly retryAfterMs?: number) {
     super(message);
     this.name = 'WebsiteApiError';
   }
@@ -107,7 +109,7 @@ export async function call<T>(path: string, init: RequestInit = {}): Promise<T> 
   const res = await websiteRequest(path, init);
   const body = (await res.json().catch(() => null)) as ApiEnvelope<T> | null;
   if (!res.ok || !body?.success) {
-    throw new WebsiteApiError(body?.error || `Website API ${path} failed (${res.status})`, res.status);
+    throw new WebsiteApiError(body?.error || `Website API ${path} failed (${res.status})`, res.status, retryAfterMs(res.headers.get('Retry-After')));
   }
   return body.data as T;
 }
@@ -177,7 +179,8 @@ export async function getCloudOutputPreview(runId: string, key: string, signal: 
   const response = await websiteRequest(`/runs/${encodeURIComponent(runId)}/outputs/preview?key=${encodeURIComponent(key)}`, { signal, headers: { 'x-team-id': teamId } });
   if (!response.ok) {
     const error = await response.json().catch(() => null) as { error?: string } | null;
-    throw new Error(error?.error || `Preview unavailable (${response.status}). Download the output instead.`);
+    throw new WebsiteApiError(error?.error || `Preview unavailable (${response.status}). Download the output instead.`, response.status,
+      retryAfterMs(response.headers.get('Retry-After')));
   }
   const content = await response.blob();
   if (content.size > 2 * 1024 * 1024) throw new Error('This output is too large to preview. Download it instead.');
@@ -195,6 +198,11 @@ export async function getCloudWorkflow(id: string): Promise<Workflow> {
   return rowToWorkflow(row);
 }
 
+/** Where a workflow and the team's runs are, without reading them: the workflow's revision, and when the newest run was created. */
+export function getWorkflowPulse(id: string): Promise<{ updatedAt: string; lastRunAt: string | null }> {
+  return call(`/workflows/${id}/pulse`, { signal: AbortSignal.timeout(CLOUD_RUN_SNAPSHOT_TIMEOUT_MS) });
+}
+
 /** Create a new empty workflow row. The POST returns the full row, so this
  * resolves straight to the editor-shaped workflow — callers must not re-GET
  * it (that second round trip is what made new tabs feel slow). */
@@ -208,7 +216,10 @@ export function cloudWriteContext(userId: string | null | undefined, teamId: str
   return userId && teamId ? { expectedUserId: userId, expectedTeamId: teamId } : null;
 }
 
-type CreateCloudWorkflowOptions = Partial<CloudWriteContext> & {
+/** What the audit log is told of a request. An older website passes it over. */
+interface Audited { audit?: AuditFlags }
+
+type CreateCloudWorkflowOptions = Partial<CloudWriteContext> & Audited & {
   clientRequestId?: string;
   workflow?: Workflow;
 };
@@ -219,11 +230,12 @@ export async function createCloudWorkflow(name: string, options?: CreateCloudWor
 
 /** The created row itself, revision included. A replayed `clientRequestId` returns the row as it is now. */
 export function createCloudWorkflowRow(name: string, options?: CreateCloudWorkflowOptions): Promise<WorkflowRow> {
-  const body: WorkflowCreate = options ? {
+  const body: WorkflowCreate & Audited = options ? {
     name,
     clientRequestId: options.clientRequestId,
     expectedUserId: options.expectedUserId,
     expectedTeamId: options.expectedTeamId,
+    audit: options.audit,
     ...(options.workflow ? {
       ...(options.workflow.description?.trim() ? { description: options.workflow.description } : {}),
       definition: workflowDefinition(options.workflow),
@@ -256,10 +268,10 @@ export function workflowDefinition(wf: Workflow): WorkflowDocument {
  * since that revision.
  */
 export function saveCloudWorkflow(
-  wf: Workflow, context?: CloudWriteContext & Pick<WorkflowWrite, 'expectedUpdatedAt' | 'takenByOthers'>,
+  wf: Workflow, context?: CloudWriteContext & Pick<WorkflowWrite, 'expectedUpdatedAt' | 'takenByOthers'> & Audited,
 ): Promise<WorkflowSaved> {
   const { id, name, description } = wf;
-  const body: WorkflowWrite = {
+  const body: WorkflowWrite & Audited = {
     name: name || 'Untitled',
     description: description || null,
     definition: workflowDefinition(wf),
@@ -273,7 +285,7 @@ export function saveCloudWorkflow(
  * `compute` carries either a named preset (resourceProfile) or an arbitrary
  * custom CPU/RAM spec; the server validates it against the team's plan. With
  * `expectedWorkflowUpdatedAt` the website refuses (409) to run a workflow that
- * is not at that revision.
+ * is not at that revision. `sheet`: the run is a row of a sample sheet.
  */
 export function submitCloudRun(
   workflowId: string,
@@ -281,6 +293,7 @@ export function submitCloudRun(
   inputs?: RunInputs,
   parameters?: Record<string, unknown>,
   expectedWorkflowUpdatedAt?: string,
+  sheet?: boolean,
 ): Promise<RunSubmitted> {
   return submitRunRequest(workflowId, {
     workflowId,
@@ -288,6 +301,7 @@ export function submitCloudRun(
     ...(compute ?? {}),
     ...(inputs ? { inputs } : {}),
     ...(parameters ? { parameters } : {}),
+    ...(sheet ? { audit: { sheet: true } } : {}),
   });
 }
 
@@ -367,13 +381,16 @@ async function pollingRequest<T>(path: string, signal: AbortSignal, read: (value
   }
 }
 
+/** `startup` is outside the shared contract; features/runs/runStartup.tsx reads it. */
+export type CloudRunSnapshot = RunSnapshot & { startup?: unknown };
+
 /**
  * The state of a run. With a number for `logs` the website answers only the
  * log text after that offset (or the whole log with `logsReset`); an older
  * website ignores it and leaves `logsLength` out: its answer is the whole log
  * every time. With 'none' it answers no log text.
  */
-export function getCloudRunForPolling(runId: string, signal: AbortSignal, logs?: number | 'none'): Promise<RunSnapshot> {
+export function getCloudRunForPolling(runId: string, signal: AbortSignal, logs?: number | 'none'): Promise<CloudRunSnapshot> {
   const query = logs === undefined ? '' : logs === 'none' ? '?logs=none' : `?logsFrom=${logs}`;
   return pollingRequest(`/runs/${encodeURIComponent(runId)}${query}`, signal, value => {
     const snapshot = value as RunSnapshot | null;
@@ -466,10 +483,16 @@ export function presignCloudUpload(filename: string, contentType: string, size: 
 // content that is saved and exported as it is, so its revision travels beside
 // it instead of in it.
 const rowRevisions = new WeakMap<Workflow, string>();
+const rowsRead = new WeakMap<Workflow, WorkflowRow['definition']>();
 
 /** The revision of the cloud row this workflow was read from, for the next save of it to name. */
 export function cloudWorkflowRevision(wf: Workflow): string | undefined {
   return rowRevisions.get(wf);
+}
+
+/** What the cloud row this workflow was read from holds, as it is stored. */
+export function cloudWorkflowStored(wf: Workflow): WorkflowRow['definition'] | undefined {
+  return rowsRead.get(wf);
 }
 
 /** A row as the website answers it; a row rebuilt from a save key has no revision. */
@@ -496,6 +519,9 @@ export function rowToWorkflow(row: Omit<WorkflowRow, 'updatedAt'> & { updatedAt?
     parameters: (def.parameters as Workflow['parameters']) ?? [],
     comments: (def.comments as Workflow['comments']) ?? [],
   });
-  if (row.updatedAt) rowRevisions.set(workflow, row.updatedAt);
+  if (row.updatedAt) {
+    rowRevisions.set(workflow, row.updatedAt);
+    rowsRead.set(workflow, row.definition);
+  }
   return workflow;
 }

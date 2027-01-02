@@ -1,9 +1,10 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DocumentHistory, WorkflowDocuments, useSaveStatus } from '../features/workflow/documents';
 import '../features/workflow/roomSteps';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import type { Workflow, WorkflowNode } from '../types';
 import { LOCAL_BROWSER_STORAGE_SCOPE, resolveBrowserStorageScope } from '../utils/browserStorageScope';
 
@@ -245,6 +246,76 @@ describe('undo history per open document', () => {
     expect(nodeIds(result.current.open)).toEqual(['a-first', 'mine-saved']);
     act(() => { result.current.history.redo(); result.current.history.redo(); });
     expect(nodeIds(result.current.open)).toEqual(['theirs']);
+  });
+
+  /** The tab takes over what was saved elsewhere, as followSaved does. */
+  function takingOver(documents: WorkflowDocuments, result: ReturnType<typeof editor>['result']) {
+    return (...nodes: string[]) => act(() => {
+      documents.contentReplaced('a', undefined, true);
+      result.current.setTabs(all => all.map(tab => ({ ...tab, nodes: nodes.map(id => node(id)) })));
+    });
+  }
+
+  it('makes one step of what is taken over from elsewhere with nothing of the person\'s in between, so it pushes none of theirs out', () => {
+    const documents = new WorkflowDocuments();
+    const { result } = editor(documents, ['a']);
+    const takeOver = takingOver(documents, result);
+    act(() => { result.current.add('mine'); });
+    act(() => { result.current.history.pushHistory(); });
+    for (let change = 1; change <= 60; change += 1) takeOver('a-first', 'mine', `theirs-${change}`);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.open)).toEqual(['a-first', 'mine']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.open)).toEqual(['a-first']);
+    act(() => { result.current.history.redo(); result.current.history.redo(); });
+    expect(nodeIds(result.current.open)).toEqual(['a-first', 'mine', 'theirs-60']);
+
+    // An edit of the person's stays a step between two of them.
+    act(() => { result.current.add('later'); });
+    takeOver('a-first', 'mine', 'theirs-60', 'later', 'theirs-61');
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.open)).toEqual(['a-first', 'mine', 'theirs-60', 'later']);
+  });
+
+  it('keeps within reach of Undo what the person had undone when something was taken over', () => {
+    const documents = new WorkflowDocuments();
+    const { result } = editor(documents, ['a']);
+    for (const id of ['one', 'two']) {
+      act(() => { result.current.add(id); });
+      act(() => { result.current.history.pushHistory(); });
+    }
+    act(() => { result.current.history.undo(); result.current.history.undo(); });
+    expect(nodeIds(result.current.open)).toEqual(['a-first']);
+    takingOver(documents, result)('a-first', 'theirs');
+    const back: string[][] = [];
+    while (result.current.history.canUndo()) {
+      act(() => result.current.history.undo());
+      back.push(nodeIds(result.current.open));
+    }
+    expect(back).toEqual([['a-first'], ['a-first', 'one', 'two'], ['a-first', 'one'], ['a-first']]);
+  });
+
+  it('says so when an undo takes back what came from elsewhere, and Redo brings it again', async () => {
+    vi.useRealTimers();
+    dismissAllNotifications();
+    const documents = new WorkflowDocuments();
+    const { result } = editor(documents, ['a']);
+    act(() => { result.current.add('mine'); });
+    act(() => { result.current.history.pushHistory(); });
+    takingOver(documents, result)('a-first', 'mine', 'theirs');
+    act(() => result.current.history.undo());
+    await waitFor(() => expect(getNotificationsSnapshot().map(item => item.title)).toEqual(['That took back what was changed elsewhere']));
+    const [redo] = getNotificationsSnapshot()[0].actions;
+    expect(redo.label).toBe('Redo');
+    act(() => redo.onClick('workflow-changed'));
+    expect(nodeIds(result.current.open)).toEqual(['a-first', 'mine', 'theirs']);
+
+    // One's own step is taken back without a word.
+    dismissAllNotifications();
+    act(() => { result.current.add('later'); });
+    act(() => result.current.history.undo());
+    await new Promise(resolve => { setTimeout(resolve, 20); });
+    expect(getNotificationsSnapshot()).toEqual([]);
   });
 
   it('takes the same graph in other arrays without a step, and compares arrays again on the next render', () => {

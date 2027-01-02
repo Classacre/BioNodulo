@@ -18,7 +18,7 @@ from bionodulo.nodes.builtin._wrapped_tool_utils import (
     _out,
     _shell_join,
 )
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, only_runs_its_command
 
 
 def _validate_file(value: str, name: str) -> bool | str:
@@ -345,6 +345,7 @@ class FeatureCountsNode(CommandNode):
             raise ValueError(f"featurecounts did not plan required output(s): {missing}")
         return mapped
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         """Execute featureCounts and return optional artifacts by stable port name."""
 

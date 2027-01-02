@@ -73,6 +73,7 @@ class NCBIEFetchNode(BaseNode):
     """Fetch one or more Entrez records into one response artifact."""
 
     NODE_ID = "ncbi_efetch"
+    ONLINE_SERVICE = "NCBI"
     DISPLAY_NAME = "NCBI EFetch"
     CATEGORY = "databases"
     DESCRIPTION = "Fetch records from an NCBI Entrez database by UID or accession."

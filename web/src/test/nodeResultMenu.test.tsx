@@ -17,6 +17,9 @@ import { htmlPreviewStateAtom, lightboxImagesAtom, lightboxIndexAtom, lightboxOp
 import { canvasRunScopeAtom, setRuns } from '../state/runs';
 import type { RunRecord, Workflow } from '../types';
 
+/** The viewer loads on first use, which takes a busy computer longer than a second. */
+const VIEWER = { timeout: 5_000 };
+
 const store = getDefaultStore();
 const output = (name: string, size = 2048, folder = 'a') => ({ key: `team/run/${folder}/${name}`, name, size, sha256: 'a'.repeat(64), contentType: '' });
 const cloud = (...outputs: ReturnType<typeof output>[]) => act(() => store.set(cloudNodeOutputsAtom, { a: { runId: 'run', outputs } }));
@@ -210,13 +213,13 @@ describe('a result opened from the eye', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
     };
     open('genes.csv');
-    expect(await screen.findByRole('cell', { name: 'TP53, wild' })).toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: 'TP53, wild' }, VIEWER)).toBeInTheDocument();
     close();
     open('stats.json');
-    expect(await screen.findByText('12345678901234567890')).toHaveClass('file-json-number');
+    expect(await screen.findByText('12345678901234567890', undefined, VIEWER)).toHaveClass('file-json-number');
     close();
     open('notes.md');
-    expect(await screen.findByRole('heading', { name: 'What was done' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'What was done' }, VIEWER)).toBeInTheDocument();
     close();
   });
 });

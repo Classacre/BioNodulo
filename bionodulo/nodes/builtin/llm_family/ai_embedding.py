@@ -17,6 +17,7 @@ class AIEmbeddingNode(BaseNode):
     """Generate embedding vectors for biological sequences or text."""
 
     NODE_ID = "ai_embedding"
+    ONLINE_SERVICE = "Hugging Face, for a model that is not there yet"
     DISPLAY_NAME = "AI Embedding"
     CATEGORY = "ai"
     DESCRIPTION = (

@@ -34,6 +34,7 @@ DELETE /api/collab/share/{share_id} collab_revoke_share
 DELETE /api/collab/versions/{version_id} delete_version HTTPBearer,get_token_from_header_or_query
 DELETE /api/history/{run_id} delete_history_entry _require_execute
 DELETE /api/manager/environments/{env_id} delete_environment
+DELETE /api/workflow_audit delete_workflow_audit _require_execute
 DELETE /api/workflow_versions delete_workflow_versions _require_execute
 DELETE /api/workflow_versions/{version_id} delete_workflow_version _require_execute
 GET /api/ai/skills ai_skills
@@ -71,6 +72,7 @@ GET /api/runs/{run_id}/report get_run_report
 GET /api/runs/{run_id}/ro-crate get_run_ro_crate
 GET /api/settings get_all_settings
 GET /api/system_stats system_stats
+GET /api/workflow_audit list_workflow_audit _require_execute
 GET /api/workflow_templates list_workflow_templates
 GET /api/workflow_templates/{filename} get_workflow_template
 GET /api/workflow_templates/{filename}/thumbnail.png get_workflow_template_thumbnail
@@ -120,6 +122,7 @@ POST /api/settings save_settings
 POST /api/workflow/export workflow_export
 POST /api/workflow/import workflow_import
 POST /api/workflow/validate workflow_validate
+POST /api/workflow_audit add_to_workflow_audit _require_execute
 POST /api/workflow_triggers/confirm confirm_workflow_trigger
 POST /api/workflow_triggers/evaluate evaluate_workflow_triggers
 POST /api/workflow_triggers/remove remove_workflow_trigger

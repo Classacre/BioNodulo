@@ -5,6 +5,7 @@ import Menu, { type MenuItem } from '../../ui/Menu';
 import {
   copyText, hasLoadedRunDetail, hasStoredDetail, loadRunDetail, runFailure, useRunDetail,
 } from '../../../features/runs/runDetail';
+import { PresentStep, startupSummary } from '../../../features/runs/runStartup';
 import { isActiveRun } from '../../../state/runs';
 import { toast } from '../../../state/notifications';
 import type { ObjectInfo, RunRecord } from '../../../types';
@@ -163,9 +164,10 @@ export default function RunRow({
                 {failureText}
               </span>
             )}
+            <PresentStep run={run} />
             <span className="queue-run-meta">
               {started && <time className="run-row-time" dateTime={started}>{formatRunTime(started, locale)}</time>}
-              {duration !== null && <span className="run-row-duration">{formatDuration(duration, locale)}</span>}
+              {duration !== null && <span className="run-row-duration">{startupSummary(run, t, locale) ?? formatDuration(duration, locale)}</span>}
               {!older && <span>{nodeProgressLabel(run, progress, t)}</span>}
               {progress.running > 0 && <span>{t('console.runningCount', { count: progress.running })}</span>}
               {progress.pending > 0 && active && <span>{t('console.pendingCount', { count: progress.pending })}</span>}

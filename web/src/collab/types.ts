@@ -55,15 +55,3 @@ export interface WorkflowTemplate {
   fork_count: number;
   created_at: string;
 }
-
-export interface AuditEntry {
-  id: string;
-  workflow_id: string;
-  user_id: string;
-  user_name: string;
-  action: string;
-  target_type: string;
-  target_id: string;
-  payload: Record<string, unknown>;
-  performed_at: string;
-}

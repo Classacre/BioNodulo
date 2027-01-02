@@ -279,6 +279,113 @@ describe('CloudSaveQueue', () => {
     expect(website.saveCloudWorkflow.mock.calls[0][1]).toEqual({ ...CONTEXT, expectedUpdatedAt: REV_2 });
   });
 
+  describe('an edit over a row of a sample sheet', () => {
+    const own = workflow('a');
+    const sheet = { ...own, name: 'S0' };
+    const edited = { ...own, name: 'edited' };
+    /** What was sent, with what the audit log is told of it. */
+    const sent = () => website.saveCloudWorkflow.mock.calls.map(([wf, { audit }]) => `${(wf as Workflow).name}:${Object.keys(audit ?? {}).join()}`);
+    const refused = () => new WebsiteApiError('Workflow changed since it was opened.', 409);
+
+    /** The tab's row holds a row of a sheet. */
+    async function withSheet() {
+      const editor = setup();
+      editor.queue.trackServerRow(own, REV_1);
+      website.saveCloudWorkflow.mockClear();
+      await editor.queue.saveSheetRow(sheet, own);
+      expect(sent()).toEqual(['S0:sheet']);
+      website.saveCloudWorkflow.mockClear();
+      return editor;
+    }
+
+    it('is a save of its own, behind what was there before the sheet, also in a run of the edited workflow and before the next row', async () => {
+      const { queue } = await withSheet();
+      await queue.saveNow(edited);
+      expect(sent()).toEqual(['a:sheet', 'edited:']);
+      website.saveCloudWorkflow.mockClear();
+      await queue.saveSheetRow(sheet, edited);
+      await queue.saveSheetRow({ ...own, name: 'S1' }, own);
+      expect(sent()).toEqual(['S0:sheet', 'edited:sheet', 'a:', 'S1:sheet']);
+    });
+
+    it('follows at a retry when it failed, and what was there is not put back twice', async () => {
+      const { queue, documents } = await withSheet();
+      website.saveCloudWorkflow.mockResolvedValueOnce({ updatedAt: REV_3 }).mockRejectedValueOnce(new Error('offline'));
+      queue.sync([edited], true);
+      await settle(1200);
+      expect(sent()).toEqual(['a:sheet', 'edited:']);
+      expect(queue.getStates().a).toEqual({ key: workflowSaveKey(edited), phase: 'error' });
+      expect(documents.savedKey('a')).toBe(workflowSaveKey(own));
+      queue.retry(edited);
+      await settle();
+      expect(sent()).toEqual(['a:sheet', 'edited:', 'edited:']);
+      expect(queue.getStates()).toEqual({});
+    });
+
+    it('finds the row of the sheet whose answer was lost', async () => {
+      const { queue } = setup();
+      queue.trackServerRow(own, REV_1);
+      website.saveCloudWorkflow.mockRejectedValueOnce(new Error('answer lost'));
+      await expect(queue.saveSheetRow(sheet, own)).rejects.toThrow('answer lost');
+      website.saveCloudWorkflow.mockRejectedValueOnce(refused());
+      website.getCloudWorkflow.mockResolvedValue(row(sheet, REV_2));
+      await queue.saveNow(edited);
+      // The second is refused, and its refusal shows the row of the sheet.
+      expect(sent()).toEqual(['S0:sheet', 'edited:', 'a:sheet', 'edited:']);
+      // Taken over from the row as it is, the sheet's values are the tab's own.
+      const taken = setup();
+      taken.queue.trackServerRow(own, REV_1);
+      website.saveCloudWorkflow.mockRejectedValueOnce(new Error('answer lost'));
+      await expect(taken.queue.saveSheetRow(sheet, own)).rejects.toThrow('answer lost');
+      taken.queue.adopt(sheet, REV_2);
+      website.saveCloudWorkflow.mockClear();
+      await taken.queue.saveNow(edited);
+      expect(sent()).toEqual(['edited:']);
+    });
+
+    it('puts nothing back over what somebody else saved since', async () => {
+      const theirs = { ...own, name: 'theirs' };
+      website.getCloudWorkflow.mockResolvedValue(row(theirs, REV_3));
+      // Met by the refusal of the save, or before it; the tab then takes what the row holds.
+      const met = await withSheet();
+      website.saveCloudWorkflow.mockRejectedValueOnce(refused());
+      await expect(met.queue.saveNow(edited)).rejects.toThrow();
+      expect(met.documents.isConflicted('a')).toBe(true);
+      const told = await withSheet();
+      told.queue.meetNewerRow(edited, row(theirs, REV_3), REV_3);
+      for (const take of [() => met.queue.adopt(theirs, REV_3), () => told.queue.settleWithRoom('a', REV_3)]) await take();
+      for (const { queue } of [met, told]) {
+        website.saveCloudWorkflow.mockClear();
+        await queue.saveNow(edited);
+        expect(sent()).toEqual(['edited:']);
+      }
+      // In a live session the edit goes on from a colleague's save.
+      const room = await withSheet();
+      room.queue.setShared('a');
+      room.documents.noteRoomStamp('a', REV_3);
+      website.saveCloudWorkflow.mockRejectedValueOnce(refused());
+      await room.queue.saveNow(edited);
+      expect(sent()).toEqual(['a:sheet', 'edited:']);
+    });
+
+    it('stays unsaved when it is taken back while the row is put back', async () => {
+      const { queue } = await withSheet();
+      const back = deferred<{ updatedAt: string }>();
+      website.saveCloudWorkflow.mockReturnValueOnce(back.promise);
+      queue.sync([edited], true);
+      await settle(1200);
+      queue.sync([own], true);
+      back.resolve({ updatedAt: REV_3 });
+      await settle();
+      // The edit was on its way: the row holds it until the tab's own content is saved over it.
+      expect(sent()).toEqual(['a:sheet', 'edited:']);
+      expect(queue.getStates().a).toEqual({ key: workflowSaveKey(own), phase: 'pending' });
+      await settle(1200);
+      expect(sent()).toEqual(['a:sheet', 'edited:', 'a:']);
+      expect(queue.getStates()).toEqual({});
+    });
+  });
+
   describe('a row that holds links its tab leaves out', () => {
     const opened = workflow('a');
 

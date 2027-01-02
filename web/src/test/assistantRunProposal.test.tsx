@@ -77,6 +77,9 @@ async function ask(text = 'Run it') {
 
 const card = () => screen.getByRole('region', { name: /Proposed (re-)?run: Shared analysis/ });
 
+/** Opens the line under every answer: the rows of the tools stand behind it. */
+const openFolds = () => document.querySelectorAll('.ai-work-toggle[aria-expanded="false"]').forEach(line => fireEvent.click(line));
+
 /** The person's own Run: answers, with the ids of the runs it started, once the editor has submitted and listed the run. */
 function runCommandThatStarts(runId: string, options?: { cloud: true }) {
   let release!: () => void;
@@ -138,8 +141,10 @@ describe('a run the assistant proposed', () => {
     within(proposal).getByRole('button', { name: 'Show String Operations on the canvas: sends data to a web address' });
     expect(within(proposal).getByRole('button', { name: 'Run' })).toHaveClass('btn-primary');
     within(proposal).getByRole('button', { name: 'Not now' });
-    // The tool row itself is the card: no generic "Run workflow result" line.
-    expect(screen.queryByText('Run workflow result')).toBeNull();
+    // The card is in sight; the tool that made it is folded away with its row.
+    expect(screen.queryByText('Run workflow')).toBeNull();
+    openFolds();
+    expect(screen.getByText('Run workflow')).toBeInTheDocument();
   });
 
   it('marks the run tool by where the decision stands, never as completed', async () => {
@@ -156,6 +161,7 @@ describe('a run the assistant proposed', () => {
     );
     await openChat();
     await ask();
+    openFolds();
 
     const runRow = screen.getByText('Run workflow').closest('.ai-step-tool-call') as HTMLElement;
     const retryRow = screen.getByText('Retry run').closest('.ai-step-tool-call') as HTMLElement;
@@ -390,6 +396,7 @@ describe('a run the assistant proposed', () => {
     expect(screen.queryByRole('button', { name: 'Run' })).toBeNull();
     expect(commands.services.runWorkflow).not.toHaveBeenCalled();
     // The run rows say the same as their cards: a past proposal, or started by the person; never waiting.
+    openFolds();
     const rows = screen.getAllByText('Run workflow').map(name => name.closest('.ai-step-tool-call') as HTMLElement);
     expect(rows.map(row => row.querySelector('.ai-step-state')?.textContent)).toEqual([
       'From an earlier session', 'Started by you',
@@ -446,6 +453,7 @@ describe('a run the assistant proposed', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Ejecútalo' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enviar' })); });
 
+    openFolds();
     const states = () => Array.from(document.querySelectorAll('.ai-step-tool-call .ai-step-state')).map(row => row.textContent);
     expect(states()).toEqual(['Esperando tu decisión', 'Esperando tu decisión']);
     fireEvent.click(within(screen.getByRole('region', { name: 'Ejecución propuesta: Shared analysis' })).getByRole('button', { name: 'Ejecutar' }));

@@ -321,7 +321,7 @@ function runOptions(request: RunRequest, kind: RunKind, planned: PlannedRun, inp
     ...(request.targetNodes ? { target_nodes: request.targetNodes } : {}),
     ...(kind === 'run' ? { dry_run: request.dryRun, resume_checkpoint: request.resumeCheckpoint } : {}),
     ...(wholeWorkflow ? { compute: machine ?? specToRunBody(store.get(computeSpecAtom), store.get(computeRatesAtom)), inputs } : {}),
-    ...(cloudRow ? { sheetRow: true } : {}),
+    ...(kind === 'sampleSheet' ? { sheetRow: true } : {}),
   };
 }
 

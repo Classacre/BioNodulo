@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -428,8 +429,53 @@ async def test_qc_dashboard_escapes_metrics_and_rejects_bad_coverage(tmp_path: P
 
 def test_qc_dashboard_says_which_files_it_reads() -> None:
     optional = QCDashboardNode.INPUT_TYPES()["optional"]
-    for name, word in (("alignment_stats", "flagstat"), ("variant_stats", "JSON"), ("coverage_stats", "depth and count")):
+    for name, word in (("fastqc_dir", "FastQC"), ("alignment_stats", "flagstat"), ("variant_stats", "JSON"), ("coverage_stats", "depth and count")):
         assert word in optional[name][1]["description"]
+
+
+def _fastqc_report(folder: Path, name: str, sequences: int, *, packed: bool = True) -> None:
+    """A report as FastQC 0.12.1 leaves it, cut to what the dashboard may read."""
+    files = {
+        "fastqc_data.txt": (
+            f"##FastQC\t0.12.1\n>>Basic Statistics\tpass\n#Measure\tValue\nFilename\t{name}.fastq.gz\n"
+            f"File type\tConventional base calls\nTotal Sequences\t{sequences}\nSequence length\t36\n%GC\t47\n>>END_MODULE\n"
+            ">>Per base sequence quality\tfail\n#Base\tMean\nTotal Sequences\t1\n>>END_MODULE\n"
+        ),
+        "summary.txt": "".join(
+            f"{result}\t{check}\t{name}.fastq.gz\n"
+            for check, result in (("Basic Statistics", "PASS"), ("Per base sequence quality", "FAIL"), ("Adapter <Content>", "WARN"))
+        ),
+    }
+    if packed:
+        with zipfile.ZipFile(folder / f"{name}_fastqc.zip", "w") as archive:
+            for member, text in files.items():
+                archive.writestr(f"{name}_fastqc/{member}", text)
+    else:
+        (folder / f"{name}_fastqc").mkdir()
+        for member, text in files.items():
+            (folder / f"{name}_fastqc" / member).write_text(text, encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_qc_dashboard_shows_what_fastqc_found(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    _fastqc_report(reports, "reads_1", 99)
+    # Unpacked too: one report, and one that is there only so.
+    _fastqc_report(reports, "reads_1", 99, packed=False)
+    _fastqc_report(reports, "reads_2", 98, packed=False)
+    result = await QCDashboardNode().run(run_name="r", fastqc_dir=str(reports), context=_context(tmp_path))
+    page = Path(result["outputs"]["qc_dashboard"]).read_text(encoding="utf-8")
+    assert "No summary metrics" not in page and page.count("<tr><td>") == 2
+    for name, sequences in (("reads_1", 99), ("reads_2", 98)):
+        assert (
+            f"<tr><td>{name}.fastq.gz</td><td>{sequences}</td><td>47</td><td>1 of 3</td>"
+            "<td>Adapter &lt;Content&gt;</td><td>Per base sequence quality</td></tr>"
+        ) in page
+
+    (reports / "reads_3_fastqc.zip").write_bytes(b"PK no zip")
+    with pytest.raises(ValueError, match="Not a complete FastQC report.*reads_3"):
+        await QCDashboardNode().run(run_name="r", fastqc_dir=str(reports), context=_context(tmp_path))
 
 
 def _pdf_pages(path: str) -> list[list[str]]:

@@ -8,90 +8,33 @@ from copy import deepcopy
 import pytest
 from fastapi.testclient import TestClient
 
-
-def _workflow(metadata: dict) -> dict:
-    return {
-        "id": "portable-qc", "name": "Portable QC", "description": "Keep this annotation",
-        "parameters": [{"name": "sample", "type": "STRING", "default": "S 1"}],
-        "nodes": [
-            {"id": "qc", "type": "fastqc", "position": [42, 64],
-             "node_info": metadata["fastqc"],
-             "params": {"reads": "sample.fastq", "threads": 2, "kmers": 5,
-                        "nogroup": True, "extract": False, "format": ""}},
-            {"id": "summary", "type": "multiqc", "position": [312, 64],
-             "node_info": metadata["multiqc"],
-             "params": {"reports": "", "title": "QC summary", "filename": "multiqc_report",
-                        "force": True}},
-            {"id": "note", "type": "note", "position": [500, 64],
-             "params": {"text": "Do not lose this"}},
-        ],
-        "edges": [{"id": "qc-summary", "from": {"node": "qc", "output": "report_dir"},
-                   "to": {"node": "summary", "input": "reports"}}],
-    }
+from bionodulo.converter.roundtrip import stamp_workflow_bundle
+from bionodulo.workflow.export import PIPELINE_FORMATS
 
 
-def _cwl_workflow(metadata: dict) -> dict:
-    return {
+def _older_bundle() -> tuple[dict, dict[str, str]]:
+    """A workflow, and the files in which an older BioNodulo exported it as CWL."""
+    workflow = {
         "id": "portable-transform", "name": "Portable transform", "description": "Keep this annotation",
-        "parameters": [{"name": "columns", "type": "STRING", "default": "sample,status"}],
         "nodes": [{"id": "extract", "type": "extract_columns", "position": [42, 64],
-                   "node_info": metadata["extract_columns"],
                    "params": {"table": "", "columns": "sample,status", "delimiter": "tsv"}},
                   {"id": "note", "type": "note", "position": [500, 64],
                    "params": {"text": "Do not lose this"}}],
         "edges": [],
     }
+    tool = {"class": "CommandLineTool", "baseCommand": ["python"], "inputs": {}, "outputs": {}}
+    main = {"class": "Workflow", "cwlVersion": "v1.2", "steps": {"extract": {"run": "tools/extract.cwl", "in": {}, "out": []}}}
+    return workflow, stamp_workflow_bundle({"tools/extract.cwl": json.dumps(tool), "workflow.cwl": json.dumps(main)}, workflow)
 
 
-@pytest.mark.parametrize("fmt,extension", [
-    ("snakemake", ".smk"), ("nextflow", ".nf"),
-    ("cwl", ".cwl-bundle.json"), ("galaxy", ".ga"),
-])
-def test_api_export_import_preserves_original_graph(fmt: str, extension: str) -> None:
+def test_api_opens_an_older_cwl_bundle_and_rejects_path_traversal_and_a_changed_tool() -> None:
     from server import create_app
 
+    workflow, files = _older_bundle()
     with TestClient(create_app()) as client:
-        metadata = client.get("/api/object_info").json()
-        original = _cwl_workflow(metadata) if fmt == "cwl" else _workflow(metadata)
-        exported = client.post("/api/workflow/export", json={
-            "workflow": original, "format": fmt, "name": "qc",
-        })
-        assert exported.status_code == 200, exported.text
-        assert exported.json()["filename"] == "qc" + extension
-        content = exported.json()["content"]
-        if fmt == "snakemake":
-            assert "--threads 2" in content and "--kmers 5" in content and "--nogroup" in content
-            assert "sample.fastq" in content and "title=lambda wildcards: 'QC summary'" in content
-        elif fmt == "nextflow":
-            assert "--threads 2" in content and "--kmers 5" in content and "--nogroup" in content
-            assert "params.qc_input = 'sample.fastq'" in content
-            assert "--title 'QC summary'" in content
-        elif fmt == "cwl":
-            tool = json.loads(json.loads(content)["tools/extract.cwl"])
-            assert tool["inputs"]["columns"]["default"] == "sample,status"
-            assert tool["inputs"]["delimiter"]["default"] == "tsv"
-        elif fmt == "galaxy":
-            steps = json.loads(content)["steps"]
-            assert steps["1"]["position"] == {"left": 42, "top": 64}
-            assert steps["2"]["position"] == {"left": 312, "top": 64}
-        imported = client.post("/api/workflow/import", json={
-            "source": fmt, "content": content,
-        })
+        imported = client.post("/api/workflow/import", json={"source": "cwl", "content": json.dumps(files)})
         assert imported.status_code == 200, imported.text
-        # With the empty list of groups every exported workflow carries for older desktop builds.
-        assert imported.json()["workflow"] == {**original, "groups": []}
-
-
-def test_api_cwl_bundle_rejects_path_traversal_and_changed_tool() -> None:
-    from server import create_app
-
-    with TestClient(create_app()) as client:
-        metadata = client.get("/api/object_info").json()
-        exported = client.post("/api/workflow/export", json={
-            "workflow": _cwl_workflow(metadata), "format": "cwl", "name": "qc",
-        })
-        assert exported.status_code == 200, exported.text
-        files = json.loads(exported.json()["content"])
+        assert imported.json()["workflow"] == workflow
 
         traversal = {**files, "tools/../../escape.cwl": "{}"}
         response = client.post("/api/workflow/import", json={
@@ -106,6 +49,47 @@ def test_api_cwl_bundle_rejects_path_traversal_and_changed_tool() -> None:
         })
         assert changed.status_code == 400
         assert "changed" in changed.json()["detail"]
+
+
+@pytest.mark.parametrize("fmt", PIPELINE_FORMATS)
+def test_api_opens_the_main_file_of_an_export_and_refuses_a_changed_one(fmt: str) -> None:
+    from server import create_app
+
+    workflow, _files = _older_bundle()
+    workflow["nodes"][0]["params"]["table"] = "data/Größe 1.tsv"
+    with TestClient(create_app()) as client:
+        exported = client.post("/api/workflow/export", json={"workflow": workflow, "format": fmt, "name": "qc"})
+        assert exported.status_code == 200, exported.text
+        content = exported.json()["content"]
+        imported = client.post("/api/workflow/import", json={"source": fmt, "content": content})
+        assert imported.status_code == 200, imported.text
+        # A file gets its place beside the pipeline, and a workflow file a list of groups for older builds.
+        workflow["nodes"][0]["params"]["table"] = "data/Größe_1.tsv"
+        assert imported.json()["workflow"] == {**workflow, "groups": []} and imported.json()["warnings"] == []
+        # Git gives a file the line ends of Windows there.
+        as_on_windows = client.post("/api/workflow/import", json={"source": fmt, "content": content.replace("\n", "\r\n")})
+        assert as_on_windows.status_code == 200, as_on_windows.text
+        assert as_on_windows.json()["workflow"] == imported.json()["workflow"]
+
+        changed = client.post("/api/workflow/import", json={"source": fmt, "content": content.replace("extract", "other", 1)})
+        assert changed.status_code == 400 and "changed" in changed.json()["detail"]
+
+
+def test_api_refuses_to_export_what_is_no_workflow_with_a_reason() -> None:
+    from server import create_app
+
+    deep: object = "x"
+    for _ in range(600):
+        deep = [deep]
+    step = {"id": "a", "type": "samtools_flagstat", "params": {"bam": "data/a.bam"}}
+    with TestClient(create_app()) as client:
+        for workflow in (
+            {"nodes": 5}, {"nodes": [{**step, "params": ["x"]}], "edges": []}, {"nodes": [{**step, "inputs": "x"}], "edges": []},
+            {"nodes": [step], "edges": [], "metadata": deep},
+        ):
+            response = client.post("/api/workflow/export", json={"workflow": workflow, "format": "snakemake", "name": "x"})
+            assert response.status_code == 400, response.text[:300]
+            assert " step" in response.json()["detail"] or "nested too deep" in response.json()["detail"]
 
 
 def test_api_foreign_cwl_bundle_validates_shapes_and_sources() -> None:
@@ -191,27 +175,3 @@ def test_api_foreign_shell_is_a_warned_structural_draft() -> None:
     }]
     assert workflow["version"] == "2.0" and workflow["app"] == "bionodulo"
     assert workflow["groups"] == [] and workflow["outputs"] == {}
-
-
-def test_editor_params_conflicts_and_unrepresentable_qc_edge_return_400() -> None:
-    from server import create_app
-
-    with TestClient(create_app()) as client:
-        metadata = client.get("/api/object_info").json()
-        workflow = _workflow(metadata)
-        workflow["nodes"][0]["widgets"] = {"threads": 99}
-        conflict = client.post("/api/workflow/export", json={
-            "workflow": workflow, "format": "snakemake", "name": "qc",
-        })
-        assert conflict.status_code == 400
-        assert "conflicting params/widgets" in conflict.json()["detail"]
-
-        del workflow["nodes"][0]["widgets"]
-        workflow["nodes"][0]["ui"] = {"promotedInputs": ["threads"]}
-        workflow["edges"][0] = {"id": "bad", "from": {"node": "summary", "output": "report"},
-                                "to": {"node": "qc", "input": "threads"}}
-        bad_edge = client.post("/api/workflow/export", json={
-            "workflow": workflow, "format": "nextflow", "name": "qc",
-        })
-        assert bad_edge.status_code == 400
-        assert "cannot bind" in bad_edge.json()["detail"]

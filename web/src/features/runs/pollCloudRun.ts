@@ -3,26 +3,24 @@ import type { RunOutputs, RunSnapshot } from '@bionodulo/contract';
 import {
   call as callWebsite,
   CloudRunPollingError,
+  type CloudRunSnapshot,
   getCloudOutputPreview,
   getCloudRunForPolling,
 } from '../../api/website';
+import i18n from '../../i18n';
+import { getMcpRuntime } from '../../mcp/runtime';
 import { getRuns } from '../../state/runs';
-import type { LogEntry, RunRecord } from '../../types';
+import type { LogEntry, RunRecord, RunStartup } from '../../types';
 import { cloudExecutedGraphOutput, parseCloudPreviewGraph } from '../../utils/cloudPreview';
-import {
-  buildCloudNodeStatuses,
-  deriveCloudNodeStatuses,
-  isTerminalCloudStatus,
-  mapCloudRunStatus,
-  nodeIdFromTag,
-  stripNodeTag,
-} from '../../utils/cloudRunStatus';
+import { isTerminalCloudStatus, mapCloudRunStatus } from '../../utils/cloudRunStatus';
 import { CLOUD_RUN_POLL_HIDDEN_MS, CLOUD_RUN_POLL_VISIBLE_MS, startVisibilityAwarePolling } from '../../utils/pollingPolicy';
 import { createRunLedger, settleOpenSteps } from '../cloudRuns/cloudRunEvents';
 import { runFeedback } from '../runFeedback/runFeedback';
 import { handleRunEvent } from './bindRunEvents';
+import { buildCloudNodeStatuses, deriveCloudNodeStatuses, nodeIdFromTag, stripNodeTag } from './cloudLogSteps';
 import { takeExecutedWorkflow } from './previewRecords';
 import { isOwnRunId } from './runOwnership';
+import { presentStep, readStartup, showStepInMessage, STARTUP_LINE_PREFIX, withStartupLines } from './runStartup';
 import '../../i18n/locales/en-surfaces/console';
 
 export type CloudRunPollContext = Partial<Pick<RunRecord, 'workflow_id' | 'workflow_name' | 'execution_plan' | 'start_time'>>;
@@ -38,6 +36,15 @@ export const RATE_LIMITED_WAIT_MS = 60_000;
  * which are counted apart from the editor's saves.
  */
 export const RUNS_AT_FULL_PACE = 5;
+
+/** The workflow as the run executed it, from its results. A chat that shows the editor carries no bytes, so there it comes as text. */
+async function executedWorkflow(runId: string, key: string, teamId: string): Promise<unknown> {
+  const { signal } = new AbortController();
+  if (!getMcpRuntime()) return JSON.parse(await (await getCloudOutputPreview(runId, key, signal, teamId)).text());
+  const { CLOUD_START_MAX_BYTES, readCloudStart } = await import('../cloudRuns/readCloudStart');
+  const start = await readCloudStart(runId, key, CLOUD_START_MAX_BYTES, signal);
+  return start?.kind === 'text' && !start.cut ? JSON.parse(start.text) : null;
+}
 
 export interface CloudRunPollerDeps {
   /** Stop functions of the active pollers, keyed by run id. */
@@ -149,7 +156,8 @@ const STEPS_BEGIN = /^run started \(\d+ nodes?\)$/;
  * Until the event log holds a step, new text of the run's stored log is shown
  * as well: it alone tells what the worker does before the first step (the
  * tools it installs). What it said of the steps is taken back once the
- * events do. Where no step event comes, because the worker is older than
+ * events do. How far the machine is before that, each answer names step by step
+ * (`startup`, read in runStartup.tsx). Where no step event comes, because the worker is older than
  * they are or the website does not answer its event log, the steps are
  * read from the log text to the end (deriveCloudNodeStatuses).
  *
@@ -184,6 +192,10 @@ export function createCloudRunPoller({
     let stepLines = new Set<LogEntry>();
     let stepsBegun = false;
     let sawProgress = false;
+    // The steps of the run's start, and those the console has.
+    let startup: RunStartup | undefined;
+    const shownSteps = new Set<string>();
+    let hideStepMessage: (() => void) | undefined;
     let announcedStreaming = false;
     let stopped = false;
     let stopPolling: (() => void) | null = null;
@@ -208,13 +220,16 @@ export function createCloudRunPoller({
       const seconds = Math.max(0, Math.round((Date.now() - submittedAt) / 1000));
       return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
     };
+    // The editor's own lines stand between steps and events that have the
+    // website's time, so they get that too, however this computer's clock is set.
+    const websiteTime = () => new Date(Date.now() - (startup?.clockAhead ?? 0)).toISOString();
     const lifecycleLog = (message: string, level: 'info' | 'warn' = 'info') => {
       addLog({
         run_id: runId,
         node_id: 'cloud',
         level,
         message,
-        timestamp: new Date().toISOString(),
+        timestamp: websiteTime(),
       });
     };
     /**
@@ -256,13 +271,15 @@ export function createCloudRunPoller({
         const m = LOG_LINE.exec(line);
         const lvl = (m?.[1] || 'INFO').toUpperCase();
         const body = m ? m[2] : line;
+        // The step says it, with its own time and in the person's language.
+        if (startup && body.startsWith(STARTUP_LINE_PREFIX)) continue;
         const taggedNode = nodeIdFromTag(body);
         const entry: LogEntry = {
           run_id: runId,
           node_id: taggedNode || 'cloud',
           level: lvl === 'ERROR' ? 'error' : lvl === 'WARN' || lvl === 'WARNING' ? 'warn' : 'info',
           message: stripNodeTag(body),
-          timestamp: new Date().toISOString(),
+          timestamp: websiteTime(),
         };
         sawStepText ||= taggedNode !== null;
         stepsBegun ||= sawStepText || STEPS_BEGIN.test(body);
@@ -290,7 +307,7 @@ export function createCloudRunPoller({
       const pace = cloudRunPollers.current.size / RUNS_AT_FULL_PACE;
       if (pace > 1 && Date.now() - lastPolledAt < CLOUD_RUN_POLL_VISIBLE_MS * pace) return;
       lastPolledAt = Date.now();
-      let snap: RunSnapshot;
+      let snap: CloudRunSnapshot;
       let eventsRead = true;
       let logs: number | 'none' = log.offset;
       try {
@@ -347,10 +364,18 @@ export function createCloudRunPoller({
       workflowId = workflowId || snap.workflowId || undefined;
       const fresh = logs === 'none' ? '' : log.take(snap);
       logRead ||= logs !== 'none';
+      startup = readStartup(snap.startup) ?? startup;
+      const mappedStatus = mapCloudRunStatus(snap.status);
+      const waitsForMachine = presentStep({ status: mappedStatus, startup }) !== undefined;
+      if (waitsForMachine) hideStepMessage ??= showStepInMessage(runId);
+      else {
+        hideStepMessage?.();
+        hideStepMessage = undefined;
+      }
       // Only new text and events arrive, so whether any worker progress was
       // received is remembered rather than read off this answer.
       sawProgress ||= source === 'events' || fresh.trim().length > 0;
-      const delayedStartup = snap.status === 'queued' && !sawProgress && Date.now() - submittedAt >= 10 * 60_000;
+      const delayedStartup = snap.status === 'queued' && Date.now() - submittedAt >= 10 * 60_000;
       if (recovered) lifecycleLog(t('console.actions.cloudStatusRecovered', {
         status: snap.status,
       }));
@@ -364,7 +389,7 @@ export function createCloudRunPoller({
       } else {
         updateRun(runId, { cloud_monitoring_warning: undefined });
       }
-      if (!sawProgress && !ended && !delayedStartup) {
+      if (!sawProgress && !startup && !ended && !delayedStartup) {
         if (!announcedProvisioning) {
           announcedProvisioning = true;
           lastHeartbeatAt = Date.now();
@@ -376,14 +401,15 @@ export function createCloudRunPoller({
           }));
         }
       }
-      if (sawProgress && !announcedStreaming) {
+      // Text can come while the run waits: the website's own lines, or those of its
+      // machine. Nor is a run up that goes on and has no machine for it yet.
+      if (sawProgress && !announcedStreaming && snap.status === 'running' && !waitsForMachine) {
         announcedStreaming = true;
         lifecycleLog(t('console.actions.cloudRunStreaming'));
       }
       if (fresh) showLogText(fresh);
       if (source === 'events') stepsBegun = true;
 
-      const mappedStatus = mapCloudRunStatus(snap.status);
       const immutableContext = snap.workflowContext ?? null;
       const submittedPlan = immutableContext?.executionNodeIds ?? null;
       const endedAt = snap.completedAt || new Date().toISOString();
@@ -398,6 +424,7 @@ export function createCloudRunPoller({
         updateRun(runId, {
           status: mappedStatus,
           error: snap.errorMessage || undefined,
+          ...(startup ? { startup } : {}),
           ...(workflowId ? { workflow_id: workflowId } : {}),
           ...(immutableContext?.workflowName || context.workflow_name
             ? { workflow_name: immutableContext?.workflowName || context.workflow_name } : {}),
@@ -442,6 +469,11 @@ export function createCloudRunPoller({
           node_statuses: buildCloudNodeStatuses(executionPlan, observedStatuses, mappedStatus, snap.errorMessage, submittedPlan !== null),
         });
       }
+      const newSteps = startup?.steps.filter(step => !shownSteps.has(JSON.stringify(step))) ?? [];
+      if (newSteps.length > 0) {
+        for (const step of newSteps) shownSteps.add(JSON.stringify(step));
+        setLogs(previous => withStartupLines(previous, runId, newSteps, i18n.t, i18n.language));
+      }
       if (!ended) return;
 
       stopped = true;
@@ -454,12 +486,13 @@ export function createCloudRunPoller({
           updateRun(runId, { cloud_outputs: result.outputs });
           // The executed ROCrate workflow is immutable committed evidence;
           // today's saved workflow cannot establish historical sink edges.
-          const graphOutput = teamId
-            ? cloudExecutedGraphOutput(result.outputs, teamId, runId, executionPlan) : undefined;
-          if (graphOutput && teamId) {
+          // The desktop app names no team: it is the one the results are stored for.
+          const team = teamId ?? result.outputs[0]?.key.split('/')[0];
+          const graphOutput = team
+            ? cloudExecutedGraphOutput(result.outputs, team, runId, executionPlan) : undefined;
+          if (graphOutput && team) {
             try {
-              const graphBytes = await getCloudOutputPreview(runId, graphOutput.key, new AbortController().signal, teamId);
-              const executed: unknown = JSON.parse(await graphBytes.text());
+              const executed = await executedWorkflow(runId, graphOutput.key, team);
               const graph = parseCloudPreviewGraph(executed);
               if (generation === cloudRunPollGeneration.current && graph) {
                 updateRun(runId, { cloud_preview_graph: graph });
@@ -474,7 +507,7 @@ export function createCloudRunPoller({
       }
       reportEnd(snap, endedAt, quiet);
     };
-    cloudRunPollers.current.set(runId, () => { stopped = true; pollingController.abort(); stopPolling?.(); });
+    cloudRunPollers.current.set(runId, () => { stopped = true; pollingController.abort(); hideStepMessage?.(); stopPolling?.(); });
     stopPolling = startVisibilityAwarePolling(
       tick,
       CLOUD_RUN_POLL_VISIBLE_MS,

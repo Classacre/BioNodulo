@@ -1,171 +1,390 @@
-"""
-NextFlow import/export converter.
+"""Nextflow: writes a workflow as ``main.nf`` with what belongs to it, and reads a ``main.nf`` back.
 
-Converts BioNodulo workflows to NextFlow main.nf scripts and vice versa.
+Each step of :func:`~bionodulo.converter.portable.portable_pipeline` becomes one
+process. What passes between two of them is the folder ``results/<step>``, which
+Nextflow puts into the work folder of the next step under the same name.
 """
 
 from __future__ import annotations
 
+import json
 import re
-import shlex
-from pathlib import Path
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
-from bionodulo.converter.edge_utils import (
-    executable_edges, executable_nodes, refuse_unsupported_steps, step_name, node_outputs, validate_edge_ports,
+from bionodulo.converter.bundle import (
+    BIONODULO_ENVIRONMENT,
+    RESULTS_IN_THE_FOLDER,
+    environments,
+    guide,
+    needs_bionodulo,
 )
-from bionodulo.workflow.graph import edge_source, topological_order, edge_source_port, edge_target, edge_target_port
-from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_option_widgets, with_catalogue_ports
+from bionodulo.converter.node_adapter import canonicalize_foreign_workflow
+from bionodulo.converter.portable import (
+    PortableFile,
+    PortablePipeline,
+    PortableStep,
+    names_beside,
+    portable_pipeline,
+    without_plan,
+)
 from bionodulo.converter.roundtrip import restore_workflow_source, stamp_workflow_source
 
+# The first version whose usual parser knows the blocks "params" and "output".
+_OLDEST_NEXTFLOW = "26.04.0"
 
-_SUPPORTED_TYPES = frozenset({"fastqc", "multiqc"})
+
+def export_to_nextflow(workflow: dict[str, Any], registry: Any) -> dict[str, str]:
+    """The files of *workflow* as a Nextflow pipeline: relative path -> text, ``main.nf`` first."""
+    pipeline = portable_pipeline(workflow, registry)
+    made = environments(pipeline)
+    brought = _Brought(pipeline)
+    script = _main_file(pipeline, brought, made.tools)
+    files = {
+        "main.nf": stamp_workflow_source(script, without_plan(pipeline.workflow), "//"),
+        "nextflow.config": _config(pipeline),
+        "workflow.json": json.dumps(pipeline.workflow, ensure_ascii=False, indent=1) + "\n",
+        **pipeline.support,
+        **made.files,
+    }
+    if brought.parameters:
+        files["params.example.yaml"] = _example_parameters(brought)
+    files["README.md"] = _readme(pipeline, brought)
+    return files
 
 
-def export_to_nextflow(
-    workflow: dict[str, Any],
-    output_path: str | Path | None = None,
-    catalogue: dict[str, Any] | None = None,
-) -> str:
-    """Convert a BioNodulo workflow to a NextFlow main.nf script.
+@dataclass(frozen=True)
+class _Staged:
+    """A file or folder in the work folder of a step."""
 
-    Args:
-        workflow: BioNodulo workflow dict with ``nodes`` and ``edges``.
-        output_path: If given, write the script to this path.
-        catalogue: The node catalogue (``NodeRegistry.object_info()``): a node
-            that carries no ports of its own (a template, an imported or saved
-            workflow) is converted with the ports of its type.
+    path: str
+    place: str
+    """The expression for what is put there."""
+    beside: Mapping[str, str]
+    """What goes along when it is there, such as an index: path -> ending."""
 
-    Returns:
-        The NextFlow script content as a string.
+    def input(self, number: int) -> str:
+        found = [f"path({_quoted(self.path)})", f"val(_inside_{number})", *(f"path({_quoted(path)})" for path in self.beside)]
+        return f"tuple {', '.join(found)}"
+
+    def given(self) -> str:
+        endings = f", [{', '.join(map(_quoted, self.beside.values()))}]" if self.beside else ""
+        return f"brought({self.place}{endings})"
+
+
+class _Brought:
+    """Where each file that comes from outside the steps lies, and the parameter that says so.
+
+    A path inside a folder that is staged as well is no input of its own:
+    Nextflow would put it into the person's folder.
     """
-    nodes = executable_nodes(with_catalogue_ports(workflow, catalogue or {}))
-    refuse_unsupported_steps(nodes, _SUPPORTED_TYPES, "Nextflow", "FastQC and MultiQC steps")
-    edges = executable_edges(workflow, nodes)
-    validate_edge_ports(nodes, edges)
 
-    incoming: dict[str, list[dict[str, Any]]] = {nid: [] for nid in nodes}
-    outgoing: dict[str, list[dict[str, Any]]] = {nid: [] for nid in nodes}
-    for edge in edges:
-        src = edge_source(edge)
-        tgt = edge_target(edge)
-        if src in nodes and tgt in nodes:
-            required_input = "reads" if nodes[tgt].get("type") == "fastqc" else "reports"
-            if edge_target_port(edge) != required_input:
-                raise ValueError(
-                    f"Nextflow export cannot bind the link into '{step_name(nodes[tgt])}' through "
-                    f"{edge_target_port(edge)!r}: it takes a link into {required_input!r} only"
-                )
-            if (nodes[tgt].get("type") != "multiqc" or
-                    nodes[src].get("type") != "fastqc" or edge_source_port(edge) != "report_dir"):
-                raise ValueError(
-                    f"Nextflow export cannot carry the link from '{step_name(nodes[src])}' to "
-                    f"'{step_name(nodes[tgt])}': it supports only a FastQC report folder into the reports of MultiQC"
-                )
-            incoming[tgt].append(edge)
-            outgoing[src].append(edge)
+    def __init__(self, pipeline: PortablePipeline) -> None:
+        # What comes with the pipeline goes to its steps by the folders it lies in.
+        self.support = tuple(dict.fromkeys(path.split("/")[0] for path in pipeline.support))
+        own = [entry for entry in pipeline.files if entry.kind != "url" and not self._is_beside_support(entry.path)]
+        self.beside = tuple(
+            entry.path for entry in pipeline.files
+            if entry.kind != "url" and self._is_beside_support(entry.path)
+            and not any(path == entry.path or path.startswith(f"{entry.path}/") for path in pipeline.support)
+        )
+        """What the person puts into a folder that comes with the pipeline: it has its place there and no parameter."""
+        self.parameters: dict[str, PortableFile] = {}
+        self._name_of: dict[str, str] = {}
+        for entry in own:
+            if entry.path in self._name_of or any(_lies_in(entry.path, other.path) for other in own):
+                continue
+            base = "_".join(filter(None, [entry.step or "file", re.sub(r"\W+", "_", entry.port, flags=re.ASCII).strip("_")]))
+            name, number = base, 1
+            while name.casefold() in {known.casefold() for known in self.parameters}:
+                number += 1
+                name = f"{base}_{number}"
+            self.parameters[name] = entry
+            self._name_of[entry.path] = name
 
-    process_names = {nid: _sanitize_process_name(nid) for nid in nodes}
-    if len(set(process_names.values())) != len(process_names):
-        raise ValueError("Nextflow export has colliding process names after sanitization")
-    for node_id, node in nodes.items():
-        ports = set(node_outputs(node))
-        required_ports = {"report_dir"} if node.get("type") == "fastqc" else {"report", "data_dir"}
-        if ports != required_ports or len(incoming[node_id]) > 1:
-            raise ValueError(
-                f"Nextflow export cannot carry '{step_name(node)}': it needs the standard FastQC or MultiQC "
-                "outputs and at most one link into the step"
-            )
-        supported_widgets = ({"input_path", "threads", "kmers", "nogroup", "extract", "format", "contaminants", "adapters", "limits"} if node.get("type") == "fastqc" else {"input_path", "title", "comment", "filename", "force"})
-        options = node_option_widgets(node, connected_inputs={edge_target_port(e) for e in incoming[node_id]})
-        ignored = set(options) - supported_widgets
-        if ignored:
-            raise ValueError(
-                f"Nextflow export cannot preserve widgets of '{step_name(node)}': {', '.join(sorted(ignored))}. "
-                "Clear them, or export the workflow as JSON"
-            )
-        if node.get("type") == "fastqc" and any(
-            options.get(name) for name in ("contaminants", "adapters", "limits")
-        ):
-            raise ValueError("Nextflow export cannot stage FastQC adapter/contaminant/limits files")
+    def _is_beside_support(self, path: str) -> bool:
+        return path.split("/")[0] in self.support
 
-    lines: list[str] = [
-        "#!/usr/bin/env nextflow",
-        "// Auto-generated by BioNodulo v2",
-        "",
-        "nextflow.enable.dsl=2",
-        "",
+    def read_by(self, step: PortableStep) -> list[_Staged]:
+        found = {path: _beside(path) for path in self.support} if step.needs_bionodulo else {}
+        for path in step.files:
+            if self._is_beside_support(path):
+                if not step.needs_bionodulo and not any(_lies_in(path, other) for other in step.files):
+                    found[path] = _beside(path)
+                continue
+            outermost = next(place for place in self._name_of if place == path or _lies_in(path, place))
+            found[outermost] = f"params.{self._name_of[outermost]}"
+        staged, named = [], set(found)
+        for path, place in found.items():
+            endings = step.beside.get(path, ())
+            # Two files of a step may have the same index, and Nextflow takes each name once.
+            beside = {name: ending for name, ending in zip(names_beside(path, endings), endings) if name not in named}
+            named.update(beside)
+            staged.append(_Staged(path, place, beside))
+        return staged
+
+
+def _lies_in(path: str, folder: str) -> bool:
+    return path.startswith(f"{folder}/")
+
+
+def _main_file(pipeline: PortablePipeline, brought: _Brought, tools: Mapping[str, str | None]) -> str:
+    names = {step.id: step.id.upper() for step in pipeline.steps}
+    finder = "FIND_BIONODULO"
+    while finder in names.values():
+        finder += "_"
+    own = needs_bionodulo(pipeline)
+    parts = [
+        f"// The BioNodulo workflow {_one_line(pipeline.name)} as a Nextflow pipeline. README.md says how to start it.\n"
     ]
+    if brought.parameters:
+        parts.append(_parameters(brought))
+    if brought.parameters or brought.support:
+        parts.append(_BROUGHT)
+    if own:
+        parts.append(_finder(finder))
+    parts += [_process(step, names[step.id], brought.read_by(step), tools[step.id]) for step in pipeline.steps]
+    parts.append(_workflow(pipeline, brought, names, finder if own else ""))
+    parts.append(_OUTPUT)
+    return "\n".join(parts)
 
-    for node_id, node in nodes.items():
-        node_type = node.get("type", "unknown")
-        meta = node.get("meta", {})
-        widgets = node_option_widgets(node, connected_inputs={edge_target_port(e) for e in incoming[node_id]})
-        process_name = process_names[node_id]
-        lines.append("process " + process_name + " {")
-        lines.append('    tag "' + process_name + '"')
 
-        container = meta.get("container") or widgets.get("container")
-        conda_env = meta.get("conda_env") or widgets.get("conda_env")
-        if container:
-            lines.append('    container ' + _groovy_string(container))
-        if conda_env:
-            lines.append('    conda ' + _groovy_string(conda_env))
+_BROUGHT = """\
+// A file or folder for a step, with a list of what lies in a folder: without it a change of a file
+// in there would go unnoticed with -resume. Behind them comes what lies beside a file and is there, such
+// as its index: '.bai' goes behind the name, '^.bai' in the place of its last ending.
+def brought(String place, List<String> endings = []) {
+    def found = file(place, glob: false)
+    def inside = []
+    if (found.isDirectory()) {
+        found.eachFileRecurse { path -> inside << "${path} ${path.size()} ${path.lastModified()}".toString() }
+    }
+    def beside = endings.collect { ending ->
+        def name = ending.startsWith('^') ? place.replaceFirst(/\\.[^.\\/]*$/, '') + ending.substring(1) : place + ending
+        file(name, glob: false).exists() ? file(name, glob: false) : []
+    }
+    return [found, inside.sort()] + beside
+}
+"""
 
-        cpus = meta.get("threads") or widgets.get("threads")
-        memory = meta.get("memory") or widgets.get("memory")
-        if cpus:
-            lines.append("    cpus " + str(cpus))
-        if memory:
-            lines.append("    memory '" + str(memory) + " MB'")
+# One output for all steps: the folder of each goes to results/<step>.
+_OUTPUT = """\
+output {
+    results {
+        path { folder -> folder >> folder.name }
+    }
+}
+"""
 
-        lines.append("    input:")
-        # Preserve the source basename in a separate directory. Nextflow's
-        # default staging can otherwise link an input over a declared output.
-        lines.append("        path input_0, name: 'bionodulo_input/*'")
 
-        output_defs: list[str] = []
-        for port in node_outputs(node):
-            output_defs.append('        path "' + port + '_output", emit: ' + port)
-        if output_defs:
-            lines.append("    output:")
-            lines.extend(output_defs)
+def _parameters(brought: _Brought) -> str:
+    lines = ["// Your files. Another place: --<name> <place> on the command line, or -params-file."]
+    lines.append("params {")
+    for name, entry in brought.parameters.items():
+        lines.append(f"    {name}: String = {_beside(entry.path)}")
+    return "\n".join([*lines, "}", ""])
 
-        command = _build_nextflow_script(node_type, widgets, incoming[node_id], next(iter(node_outputs(node))) + "_output")
-        lines.append("    script:")
-        lines.append('        """')
-        lines.append(command)
-        lines.append('        """')
-        lines.append("}")
-        lines.append("")
 
-    lines.append("workflow {")
-    input_nodes = [nid for nid, inc in incoming.items() if not inc]
-    for nid in input_nodes:
-        var = "ch_" + process_names[nid]
-        input_path = node_option_widgets(nodes[nid]).get("input_path")
-        if input_path:
-            lines.append(f"    params.{process_names[nid]}_input = {_groovy_string(input_path)}")
-        lines.append(f"    {var} = Channel.fromPath(params.{process_names[nid]}_input)")
+def _finder(name: str) -> str:
+    """The process that says where BioNodulo is installed; the steps that call it have an environment of their tools only."""
+    return f"""\
+// Installs BioNodulo once for all steps that call it, and says where its Python is.
+process {name} {{
+    conda {_beside(BIONODULO_ENVIRONMENT, 'moduleDir')}
+    // Another BIONODULO_PYTHON counts with -resume too.
+    cache false
 
-    for node_id in topological_order(nodes, edges):
-        process_name = _sanitize_process_name(node_id)
-        inc = incoming[node_id]
-        if inc:
-            edge = inc[0]
-            source = process_names[str(edge_source(edge))]
-            lines.append("    " + process_name + "(" + source + ".out." + edge_source_port(edge) + ")")
-        else:
-            lines.append("    " + process_name + "(ch_" + process_name + ")")
+    output:
+    env 'BIONODULO_PYTHON'
 
-    lines.append("}")
+    script:
+    '''
+    BIONODULO_PYTHON="$("${{BIONODULO_PYTHON:-python}}" -c 'import sys, bionodulo.converter.run_step; print(sys.executable)')" || {{
+        echo "BioNodulo was not found. Start the pipeline with -profile conda, or set BIONODULO_PYTHON to a Python that has it." >&2
+        exit 1
+    }}
+    '''
 
-    content = stamp_workflow_source("\n".join(lines), workflow, "//")
-    if output_path:
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(content, encoding="utf-8")
-    return content
+    stub:
+    '''
+    BIONODULO_PYTHON=python
+    '''
+}}
+"""
+
+
+def _process(step: PortableStep, name: str, files: list[_Staged], environment: str | None) -> str:
+    lines = [f"// Step {step.id}: {_one_line(step.label)}"]
+    if step.shown:
+        lines.append(f"// BioNodulo runs: {_one_line(step.shown)}")
+    lines.append(f"process {name} {{")
+    settings = []
+    if environment:
+        settings.append(f"conda {_beside(environment, 'moduleDir')}")
+    if step.threads > 1:
+        settings.append(f"cpus {step.threads}")
+    if step.gpu:
+        settings.append("accelerator 1")
+    inputs = ["path 'workflow.json'", "env 'BIONODULO_PYTHON'"] if step.needs_bionodulo else []
+    inputs += [staged.input(number) for number, staged in enumerate(files, 1)]
+    inputs += [f"path {_quoted(f'results/{before}')}" for before in step.after]
+    sections = [
+        settings,
+        ["input:", *inputs] if inputs else [],
+        ["output:", f"path {_quoted(step.folder)}"],
+        # BioNodulo gives a command to bash without options, Nextflow sets -e and -u.
+        ["script:", "'''", "set +eu; set +o pipefail", _in_quotes(step.command), "'''"],
+        ["stub:", "'''", f"mkdir -p {step.folder}", "'''"],
+    ]
+    body = ["\n".join(f"    {line}" for line in section) for section in sections if section]
+    return "\n".join([*lines, "\n\n".join(body), "}", ""])
+
+
+def _workflow(pipeline: PortablePipeline, brought: _Brought, names: dict[str, str], finder: str) -> str:
+    lines = ["workflow {", "    main:"]
+    places = {f"--{name}": f"params.{name}" for name in brought.parameters}
+    if places or brought.beside:
+        lines += ["    def places = [", *(f"        {_quoted(option)}: {place}," for option, place in places.items())]
+        lines += [f"        {_quoted(path)}: {_beside(path)}," for path in brought.beside]
+        lines += [
+            "    ]",
+            "    def missing = places.findAll { _name, place -> !file(place, glob: false).exists() }",
+            "    if (missing) {",
+            "        error('These files of yours are missing:\\n' + missing.collect { name, place ->",
+            "            \"  ${place}\" + (name.startsWith('--') ? \" (put it there, or say where it is: ${name} <place>)\" : '')",
+            "        }.join('\\n'))",
+            "    }",
+        ]
+    if pipeline.secrets:
+        lines += [
+            f"    def unset = [{', '.join(map(_quoted, pipeline.secrets))}].findAll {{ name -> !env(name) }}",
+            "    if (unset && !workflow.stubRun && !workflow.preview) {",
+            "        error('Set these environment variables first, README.md says to what: ' + unset.join(', '))",
+            "    }",
+        ]
+    if finder:
+        lines += [f"    def workflow_json = file({_beside('workflow.json')}, glob: false)", f"    {finder}()"]
+    for step in pipeline.steps:
+        given = ["workflow_json", f"{finder}.out"] if step.needs_bionodulo else []
+        given += [staged.given() for staged in brought.read_by(step)]
+        given += [f"{names[before]}.out" for before in step.after]
+        lines.append(f"    {names[step.id]}({', '.join(given)})")
+    lines += ["", "    publish:", "    results = channel.empty()"]
+    made = [f"{names[step.id]}.out" for step in pipeline.steps]
+    # Nextflow breaks down when one call takes more than 250 of them.
+    for start in range(0, len(made), 100):
+        lines += ["        .mix(", *(f"            {output}," for output in made[start: start + 100]), "        )"]
+    return "\n".join([*lines, "}", ""])
+
+
+def _config(pipeline: PortablePipeline) -> str:
+    most = max(step.threads for step in pipeline.steps)
+    return f"""\
+manifest {{
+    nextflowVersion = '!>={_OLDEST_NEXTFLOW}'
+}}
+
+// results/ holds copies, so you can delete the folder work/ when you are done.
+workflow.output.mode = 'copy'
+
+executor {{
+    $local {{
+        // Nextflow refuses a step that asks for more cores than this computer has; BioNodulo runs it.
+        cpus = Math.max(Runtime.runtime.availableProcessors(), {most})
+    }}
+}}
+
+// Nextflow makes an environment for the tools of each step, with the program you choose:
+// -profile conda, -profile mamba or -profile micromamba.
+conda.createTimeout = '2 h'
+
+profiles {{
+    conda {{
+        conda.enabled = true
+    }}
+    mamba {{
+        conda.enabled = true
+        conda.useMamba = true
+    }}
+    micromamba {{
+        conda.enabled = true
+        conda.useMicromamba = true
+    }}
+}}
+"""
+
+
+def _example_parameters(brought: _Brought) -> str:
+    lines = [
+        "# Copy this file to params.yaml, write where your files are, and start with:",
+        "#   nextflow run main.nf -profile conda -params-file params.yaml",
+    ]
+    return "\n".join([*lines, *(f"{name}: {json.dumps(entry.path, ensure_ascii=False)}" for name, entry in brought.parameters.items()), ""])
+
+
+def _readme(pipeline: PortablePipeline, brought: _Brought) -> str:
+    conda = any(step.packages for step in pipeline.steps) or needs_bionodulo(pipeline)
+    install = (
+        "You need Linux, a Mac, or Windows with WSL, and there:\n\n"
+        f"- [Nextflow](https://docs.seqera.io/nextflow/install) {_OLDEST_NEXTFLOW} or newer, which needs Java 17 or newer"
+    )
+    if conda:
+        install += (
+            "\n- [conda](https://conda-forge.org/download/), mamba or micromamba. Nextflow installs all tools with it, "
+            "which can take a while at the first start"
+        )
+    start = f"In this folder:\n\n```\nnextflow run main.nf{' -profile conda' if conda else ''}\n```\n\n"
+    if conda:
+        start += "With mamba or micromamba write `-profile mamba` or `-profile micromamba`.\n\n"
+    start += "Add `-resume` to go on after a stop or a change: steps that are done are not run again."
+    if brought.parameters:
+        start += (
+            "\n\nA file can stay where it is when you say so at the start, or in a copy of `params.example.yaml`:\n\n"
+            + "\n".join(f"- `--{name} <place>` for `{entry.path}`" for name, entry in brought.parameters.items())
+        )
+    about = []
+    if needs_bionodulo(pipeline):
+        about.append(
+            "Without a profile Nextflow installs nothing: the tools then have to be on the PATH, and BioNodulo in the "
+            "`python` there or in the one that the environment variable `BIONODULO_PYTHON` names."
+        )
+    return guide(
+        pipeline, format_name="Nextflow", install=install, start=start, results=RESULTS_IN_THE_FOLDER,
+        log=(
+            "Look for it then in the file `.command.log` of the step's folder below `work/`: "
+            "`nextflow log last -f process,workdir` lists these folders."
+        ),
+        again=(
+            "Nextflow repeats them, and every other step that fails, with two more lines in `nextflow.config`: "
+            "`process.errorStrategy = 'retry'` and `process.maxRetries = 2`."
+        ),
+        about=about,
+    )
+
+
+def _one_line(text: str) -> str:
+    """*text* for a comment, which ends with its line."""
+    return " ".join("".join(letter if letter.isprintable() else " " for letter in text).split())
+
+
+def _in_quotes(text: str) -> str:
+    """*text* for between three single quotes, where only the backslash and the quotes mean something."""
+    escaped = text.replace("\\", "\\\\").replace("'''", "\\'\\'\\'")
+    # Nextflow cuts the text into lines, and takes other signs than the line feed for the end of one too.
+    return "".join(
+        letter if letter.isprintable() or ord(letter) > 0xFFFF else f"\\u{ord(letter):04x}" for letter in escaped
+    )
+
+
+def _quoted(text: str) -> str:
+    return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _beside(path: str, folder: str = "projectDir") -> str:
+    """The expression for a path beside ``main.nf``."""
+    escaped = re.sub(r'([\\"$])', r"\\\1", path)
+    return f'"${{{folder}}}/{escaped}"'
 
 
 def import_from_nextflow(
@@ -252,94 +471,6 @@ def import_from_nextflow(
         "nodes": nodes,
         "edges": edges,
     })
-
-
-def _sanitize_process_name(name: str) -> str:
-    sanitized = re.sub(r"[^a-zA-Z0-9_]", "_", name)
-    sanitized = re.sub(r"_+", "_", sanitized).strip("_")
-    if sanitized and sanitized[0].isdigit():
-        sanitized = "proc_" + sanitized
-    return sanitized or "unnamed_process"
-
-
-def _shell_arg(value: Any) -> str:
-    return shlex.quote(str(value)).replace("\\", "\\\\").replace("$", "\\$")
-
-
-def _groovy_string(value: Any) -> str:
-    return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
-
-
-def _build_nextflow_script(
-    node_type: str,
-    widgets: dict[str, Any],
-    incoming_edges: list[dict[str, Any]],
-    out_file: str,
-) -> str:
-    in_file = "${input_0}"
-    # Nextflow escapes staged TaskPath interpolation for the shell. Wrapping
-    # it in quotes makes an escaped space a literal backslash in the filename.
-    q_in = in_file
-    q_out = _shell_arg(out_file)
-    if node_type == "fastqc" and out_file == "report_dir_output":
-        flags = ["--threads", _shell_arg(widgets.get("threads", 1))]
-        for name in ("nogroup", "extract"):
-            if widgets.get(name):
-                flags.append("--" + name)
-        for name in ("kmers", "format", "contaminants", "adapters", "limits"):
-            if widgets.get(name) not in (None, ""):
-                flags.extend(["--" + name, _shell_arg(widgets[name])])
-        return "mkdir -p report_dir_output\nfastqc " + " ".join(flags) + " --outdir report_dir_output " + q_in
-    if node_type == "multiqc" and out_file == "report_output":
-        stem = str(widgets.get("filename") or "multiqc_report").removesuffix(".html")
-        if not stem or "/" in stem or "\\" in stem or stem in {".", ".."}:
-            raise ValueError("MultiQC export requires a filename basename")
-        force = widgets.get("force", False)
-        if not isinstance(force, bool):
-            raise ValueError("MultiQC force option must be a boolean")
-        flags = ["--filename", _shell_arg(stem)]
-        if force:
-            flags.append("--force")
-        for name in ("title", "comment"):
-            if widgets.get(name):
-                flags.extend(["--" + name, _shell_arg(widgets[name])])
-        # Nextflow stages inputs in the process directory; isolate MultiQC's
-        # generated names so they cannot overwrite a staged input there.
-        return (
-            'multiqc_tmp=\\$(mktemp -d)\ntrap \'rm -rf "\\$multiqc_tmp"\' EXIT\n'
-            + "multiqc " + q_in + ' --outdir "\\$multiqc_tmp" ' + " ".join(flags)
-            + '\nmv -- "\\$multiqc_tmp"/' + _shell_arg(stem + ".html") + " report_output"
-            + '\nmv -- "\\$multiqc_tmp"/' + _shell_arg(stem + "_data") + " data_dir_output"
-        )
-    q_index = _shell_arg(widgets.get("index", "index"))
-    q_ref = _shell_arg(widgets.get("ref", "ref.fa"))
-    q_genome_dir = _shell_arg(widgets.get("genome_dir", "./"))
-    q_annotation = _shell_arg(widgets.get("annotation", "anno.gtf"))
-    q_db = _shell_arg(widgets.get("db", "db"))
-
-    templates: dict[str, str] = {
-        "fastqc": f"fastqc -o . {q_in}\nmv -- *_fastqc.{('zip' if out_file.startswith('zip_') else 'html')} {q_out}",
-        "multiqc": f"mkdir -p .multiqc_input\ncp {q_in} .multiqc_input/input_fastqc.zip\nmultiqc .multiqc_input -o .\nmv -- multiqc_report.html {q_out}",
-        "fastp": f"fastp -i {q_in} -o {q_out}",
-        "trimmomatic": f"trimmomatic PE {q_in} {q_out}",
-        "bowtie2": f"bowtie2 -x {q_index} -U {q_in} -S {q_out}",
-        "bwa": f"bwa mem {q_index} {q_in} > {q_out}",
-        "samtools_sort": f"samtools sort {q_in} -o {q_out}",
-        "samtools_index": f"samtools index {q_in}",
-        "bcftools": f"bcftools mpileup -f {q_ref} {q_in} | bcftools call -mv -o {q_out}",
-        "spades": f"spades.py -1 {q_in} -o {q_out}",
-        "prokka": f"prokka --outdir . {q_in}",
-        "star": f"STAR --genomeDir {q_genome_dir} --readFilesIn {q_in} --outFileNamePrefix {q_out}",
-        "hisat2": f"hisat2 -x {q_index} -U {q_in} -S {q_out}",
-        "salmon": f"salmon quant -i {q_index} -l A -r {q_in} -o {q_out}",
-        "featurecounts": f"featureCounts -a {q_annotation} -o {q_out} {q_in}",
-        "kraken2": f"kraken2 --db {q_db} {q_in} --output {q_out}",
-        "iqtree": f"iqtree -s {q_in} -pre {q_out}",
-    }
-
-    if node_type not in templates:
-        raise ValueError(f"Cannot export unsupported node type '{node_type}' to NextFlow")
-    return templates[node_type]
 
 
 def _parse_processes(content: str) -> list[dict[str, Any]]:
@@ -452,22 +583,3 @@ def _parse_workflow_block(content: str) -> dict[str, Any]:
         if assign_match and calls:
             calls[-1]["output_channel"] = assign_match.group(1)
     return {"calls": calls}
-
-
-
-def _nextflow_process_to_node_type(proc_name: str, script: str) -> str:
-    mapping = {
-        "fastqc": "fastqc", "multiqc": "multiqc", "fastp": "fastp",
-        "trimmomatic": "trimmomatic", "bowtie2": "bowtie2", "bwa": "bwa_mem",
-        "samtools_sort": "samtools_sort", "samtools_index": "samtools_index",
-        "bcftools": "bcftools_mpileup", "spades": "spades", "prokka": "prokka",
-        "star": "star_align", "hisat2": "hisat2", "salmon": "salmon_quant",
-        "featurecounts": "featurecounts", "kraken2": "kraken2", "iqtree": "iqtree",
-    }
-    for key, val in mapping.items():
-        if key in proc_name.lower():
-            return val
-    for key, val in mapping.items():
-        if key in script.lower():
-            return val
-    return "generic_command"

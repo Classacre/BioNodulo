@@ -54,15 +54,23 @@ def input_types_once_per_run(method: _Run) -> _Run:
 
     @functools.wraps(method)
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
-        if _RUN_INPUT_TYPES.get() is not None:
+        with evaluating_input_types_once():
             return await method(*args, **kwargs)
-        token = _RUN_INPUT_TYPES.set({})
-        try:
-            return await method(*args, **kwargs)
-        finally:
-            _RUN_INPUT_TYPES.reset(token)
 
     return cast(_Run, wrapper)
+
+
+@contextmanager
+def evaluating_input_types_once() -> Iterator[None]:
+    """:func:`input_types_once_per_run` for a block of code: an export asks each class several times too."""
+    if _RUN_INPUT_TYPES.get() is not None:
+        yield
+        return
+    token = _RUN_INPUT_TYPES.set({})
+    try:
+        yield
+    finally:
+        _RUN_INPUT_TYPES.reset(token)
 
 
 def declared_input_types(node_class: Any) -> dict[str, Any] | None:

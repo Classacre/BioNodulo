@@ -7,11 +7,14 @@ import hashlib
 import re
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, ClassVar, Optional, Union
+from typing import TYPE_CHECKING, Any, ClassVar, Optional, Union
 
 from bionodulo.core.files_read import TEXT_SHAPES, text_shapes
 from bionodulo.core.older_inputs import OlderInput, refuse_unusable_names
 from bionodulo.nodes.types import file_extension_for
+
+if TYPE_CHECKING:
+    from bionodulo.nodes.in_shell import ShellStep
 
 
 def path_probe_is_file(value: object) -> bool:
@@ -70,6 +73,10 @@ class BaseNode(abc.ABC):
     # Why the node runs on Linux only, as the end of "because ..."; empty for one that runs wherever its tools do.
     # On a Mac its packages are left out of the workflow's environment and the engine refuses to start it.
     LINUX_ONLY: ClassVar[str] = ""
+    # Whom the step asks over the internet by itself, such as "NCBI"; empty for one that does not, or only when an
+    # address is typed into a file input. The guide of an exported pipeline says it: on a cluster the computers that
+    # run the steps often have no internet.
+    ONLINE_SERVICE: ClassVar[str] = ""
     GIT_URL: ClassVar[str] = ""  # Required for custom nodes: source repository
     GIT_COMMIT: ClassVar[str] = ""  # Optional: pinned commit hash
     # The files a node reads that no input is the path of, so that a change of
@@ -151,6 +158,41 @@ class BaseNode(abc.ABC):
             ext = file_extension_for(ret_type)
             paths.append(output_dir / cls.NODE_ID / f"{name}{ext}")
         return paths
+
+    @classmethod
+    def OUTPUTS_BEFORE_THE_RUN(cls, inputs: dict[str, Any], step_dir: Path) -> dict[str, Any] | None:
+        """What :meth:`run` will hand on, by output, when *inputs* alone say it; None when only the run can tell.
+
+        For a node with a ``run`` of its own whose files always get the same
+        names in *step_dir*, the step's folder. An exported pipeline can then
+        give the tool behind it these paths; without it that tool is started
+        by BioNodulo. Nothing may be looked up on the disk. It holds for the
+        ``run`` of the same class: a class that changes ``run`` says it anew.
+        """
+        return None
+
+    @classmethod
+    def IN_A_SHELL(cls, inputs: dict[str, Any], step_dir: Path) -> ShellStep | None:
+        """What :meth:`run` does with these *inputs*, as commands of a POSIX shell; None when it takes Python.
+
+        For a step without a tool that only looks at its input, copies it or
+        hands it on. An exported pipeline then runs it without BioNodulo. What
+        ``VALIDATE_INPUTS`` asks of the files is asked there as well and need
+        not be in the commands. Goes with :meth:`OUTPUTS_BEFORE_THE_RUN`, and
+        holds like that for the ``run`` of the same class.
+        """
+        return None
+
+    @classmethod
+    def FILES_IN_OUTPUTS(cls, inputs: dict[str, Any]) -> dict[str, tuple[tuple[str, ...], ...]]:
+        """By output that is a folder, the names of the files the tool leaves there, where the inputs alone say them.
+
+        A tool that writes its files in one of two forms, such as the index of
+        a large genome, names both, the usual one first. ``VERIFY_OUTPUTS`` has
+        to refuse a folder without one of the files. An exported pipeline can
+        then start the tool that reads the folder without BioNodulo.
+        """
+        return {}
 
     @classmethod
     def lifecycle_metadata(cls) -> dict[str, Any]:

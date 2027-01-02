@@ -38,8 +38,17 @@ export interface ExportContext {
   signal?: AbortSignal;
 }
 
-/** What a format made of the workflow: an image (a PNG data URL) or text. */
-export type ExportContent = { kind: 'image'; dataUrl: string } | { kind: 'text'; text: string };
+/** One file of a pipeline: its path in the download, and its text. */
+export interface ExportFile {
+  path: string;
+  text: string;
+}
+
+/** What a format made of the workflow: an image (a PNG data URL), a text, or the files of a pipeline, the one to start first. */
+export type ExportContent =
+  | { kind: 'image'; dataUrl: string }
+  | { kind: 'text'; text: string }
+  | { kind: 'files'; files: readonly ExportFile[] };
 
 export interface ExportSpec {
   id: ExportFormatId;
@@ -78,23 +87,26 @@ export function workflowJson(workflow: Workflow, objectInfo: ObjectInfo): string
 }
 
 // The converters put the workflow into what they make, its parameters included.
-async function converted(workflow: Workflow, format: string, objectInfo: ObjectInfo): Promise<ExportContent> {
-  const data = await apiPost<{ content?: string; workflow?: string }>('/workflow/export', {
+async function converted(workflow: Workflow, format: string, objectInfo: ObjectInfo, signal?: AbortSignal): Promise<ExportContent> {
+  const data = await apiPost<{ content?: string; files?: Record<string, string> }>('/workflow/export', {
     workflow: workflowForFile(withoutPasswords(workflow, objectInfo).workflow), format,
-  });
-  return { kind: 'text', text: data.content || data.workflow || '' };
+  }, { signal });
+  return data.files
+    ? { kind: 'files', files: Object.entries(data.files).map(([path, text]) => ({ path, text })) }
+    : { kind: 'text', text: data.content ?? '' };
 }
 
-function converter(id: 'snakemake' | 'nextflow' | 'cwl' | 'galaxy', extension: string, mime: string): ExportSpec {
+/** A pipeline of another program: a ZIP of what it starts from, its environments and a guide. */
+function pipeline(id: 'snakemake' | 'nextflow' | 'cwl' | 'galaxy'): ExportSpec {
   return {
     id,
     labelKey: `exportModal.formats.${id}`,
     helpKey: `exportModal.formatHelp.${id}`,
-    extension: () => extension,
-    mime: () => mime,
+    extension: () => '.zip',
+    mime: () => 'application/zip',
     dependsOn: [],
     wholeWorkflow: false,
-    generate: (workflow, _options, context) => converted(workflow, id, context?.objectInfo ?? {}),
+    generate: (workflow, _options, context) => converted(workflow, id, context?.objectInfo ?? {}, context?.signal),
   };
 }
 
@@ -134,10 +146,10 @@ export const EXPORT_SPECS: readonly ExportSpec[] = [
     wholeWorkflow: true,
     generate: async (workflow, _options, context) => ({ kind: 'text', text: workflowJson(workflow, context?.objectInfo ?? {}) }),
   },
-  converter('snakemake', '.smk', 'text/plain'),
-  converter('nextflow', '.nf', 'text/plain'),
-  converter('cwl', '.cwl-bundle.json', 'application/json'),
-  converter('galaxy', '.ga', 'text/plain'),
+  pipeline('snakemake'),
+  pipeline('nextflow'),
+  pipeline('cwl'),
+  pipeline('galaxy'),
   {
     id: 'references',
     labelKey: 'exportModal.formats.references',
@@ -146,7 +158,7 @@ export const EXPORT_SPECS: readonly ExportSpec[] = [
     mime: options => REFERENCE_FILES[options.references].mime,
     dependsOn: ['references'],
     wholeWorkflow: false,
-    generate: (workflow, options, context) => converted(workflow, options.references, context?.objectInfo ?? {}),
+    generate: (workflow, options, context) => converted(workflow, options.references, context?.objectInfo ?? {}, context?.signal),
   },
 ];
 
@@ -178,8 +190,15 @@ function downloadBlob(blob: Blob, filename: string): void {
 export function downloadExport(
   spec: ExportSpec, content: ExportContent, workflow: Workflow, options: ExportOptions, objectInfo: ObjectInfo,
 ): string {
-  const filename = `${exportBaseName(workflow)}${spec.extension(options)}`;
-  if (content.kind === 'image') downloadBlob(embedWorkflowInPngDataUrl(content.dataUrl, withoutPasswords(workflow, objectInfo).workflow), filename);
+  const name = `${exportBaseName(workflow)}${content.kind === 'files' ? `-${spec.id}` : ''}`;
+  const filename = `${name}${spec.extension(options)}`;
+  if (content.kind === 'files') {
+    // In a folder of its own, so that unpacking it does not spread the files over another one.
+    const folder = name.replace(/[\\/:*?"<>|]+/g, '-');
+    const encoder = new TextEncoder();
+    const files = content.files.map(file => ({ name: `${folder}/${file.path}`, data: encoder.encode(file.text) }));
+    downloadBlob(new Blob([zipArchive(files)], { type: spec.mime(options) }), filename);
+  } else if (content.kind === 'image') downloadBlob(embedWorkflowInPngDataUrl(content.dataUrl, withoutPasswords(workflow, objectInfo).workflow), filename);
   else saveToFile(content.text, filename, spec.mime(options));
   return filename;
 }

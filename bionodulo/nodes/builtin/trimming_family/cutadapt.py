@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, only_runs_its_command
 
 from .adapter import output_dir, read_paths, validate_int
 
@@ -175,6 +175,7 @@ class CutadaptNode(CommandNode):
         command.extend(reads)
         return command
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         base_output_dir = kwargs.get("output_dir")
         context = kwargs.get("context")

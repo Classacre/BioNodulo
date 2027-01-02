@@ -53,6 +53,8 @@ export interface DoiFlowDeps {
   /** Throws when the flow's tab was closed (it reads the open tabs as they are now). */
   assertTargetTabOpen: () => void;
   setWorkflow: (updater: (wf: Workflow) => Workflow) => void;
+  /** What comes next into the tab is the AI's reading of the paper: the audit log is told. */
+  noteAssistant?: () => void;
   /** Explicit final save for DB-backed tabs, including if the user changed tabs. */
   persistWorkflow?: () => Promise<void>;
   /**
@@ -380,6 +382,10 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
   const suggestion: NonNullable<DoiAnalysis['workflowSuggestion']> = analysis.workflowSuggestion ?? {};
   const recommended: SuggestedNode[] = suggestion.recommendedNodes ?? [];
 
+  // A save can come between any two of these, and each has to say whose work it is.
+  const renameByAi = (name: string) => { deps.noteAssistant?.(); deps.renameActive(name); };
+  const buildByAi: typeof deps.setWorkflow = updater => { deps.noteAssistant?.(); deps.setWorkflow(updater); };
+
   // --- Not bioinformatics / nothing to build: say so, visibly, and stop.
   if (analysis.bioinformaticsRelevant === false || recommended.length === 0) {
     deps.onProgress('');
@@ -391,9 +397,9 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
       TOAST_ID,
       paperTitle,
     );
-    deps.renameActive(paperTitle);
+    renameByAi(paperTitle);
     deps.frameWorkflow();
-    deps.setWorkflow((wf) => ({
+    buildByAi((wf) => ({
       ...wf,
       nodes: [
         ...wf.nodes,
@@ -413,7 +419,7 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
   // --- Build live: title, summary note, staged nodes at dagre positions,
   // staged edges. Only explicit, valid suggested connections become edges;
   // matching port types alone do not establish a valid scientific workflow.
-  deps.renameActive(paperTitle);
+  renameByAi(paperTitle);
   notify.loading(t('doiFlow.building'), TOAST_ID);
   progress('doiFlow.stepPlan');
 
@@ -474,7 +480,7 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
     .filter(Boolean)
     .join('\n');
   if (summaryText.trim()) {
-    deps.setWorkflow((wf) => ({
+    buildByAi((wf) => ({
       ...wf,
       nodes: [
         ...wf.nodes,
@@ -495,7 +501,7 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
     deps.onProgress(`${t('doiFlow.stepAdding')} ${p.label}…`);
     // The links that follow do not move the graph's edges: the last node is where it is framed.
     if (index === planned.length - 1) deps.frameWorkflow();
-    deps.setWorkflow((wf) => ({ ...wf, nodes: [...wf.nodes, p.node] }));
+    buildByAi((wf) => ({ ...wf, nodes: [...wf.nodes, p.node] }));
     await sleep(stageDelay);
   }
 
@@ -503,7 +509,7 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
     progress('doiFlow.stepWiring');
   }
   for (const edge of allEdges) {
-    deps.setWorkflow((wf) => ({ ...wf, edges: [...wf.edges, edge] }));
+    buildByAi((wf) => ({ ...wf, edges: [...wf.edges, edge] }));
     await sleep(Math.max(150, Math.round(stageDelay * 0.6)));
   }
 

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.nodes.builtin._samtools_sort import sort_threads
+from bionodulo.nodes.command_node import only_runs_its_command
 
 from .adapter import stage_file
 from .bwa_mem2_adapter import (
@@ -252,5 +253,6 @@ class BWAMem2Node(BwaMem2CommandNode):
         command.extend(bwa)
         return command
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         return mapped_result(await super().run(**kwargs), self.__class__.MAP_PLANNED_OUTPUTS)

@@ -15,7 +15,7 @@
 //   ask    nothing says which is newer: the person is asked (see RoomQuestion)
 
 import { newestOf } from '../features/workflow/newest';
-import { stableJson } from '../features/workflow/openWorkflow';
+import { stableJson } from '../utils/stableJson';
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../types';
 import {
   comparedEntry, edgeKey, serializeParameters, storedEntries, type RoomContent, type RoomStamp,

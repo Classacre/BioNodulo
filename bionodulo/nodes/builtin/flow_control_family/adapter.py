@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.in_shell import ShellStep, for_each
 
 APIHttpClient: type[Any] | None = None
 
@@ -965,6 +966,23 @@ class _GateContract(FlowControlNode):
             },
         }
 
+    @classmethod
+    def OUTPUTS_BEFORE_THE_RUN(cls, inputs: dict[str, Any], step_dir: Path) -> dict[str, Any] | None:
+        """The value, when the gate lets it through or stops the run: behind one that skips only the run knows what comes."""
+        value, mode = inputs.get("value"), str(inputs.get("condition_mode") or "file_exists")
+        # How a path reads is another matter in each run.
+        known = mode in ("file_exists", "is_empty", "is_not_empty", "always_pass") or isinstance(value, (bool, int, float))
+        if inputs.get("on_fail") != "halt" or not known or not cls._evaluate(value, mode, inputs.get("compare_to", "")):
+            return None
+        return {"output": value, "passed": True}
+
+    @classmethod
+    def IN_A_SHELL(cls, inputs: dict[str, Any], step_dir: Path) -> ShellStep | None:
+        if (inputs.get("condition_mode") or "file_exists") != "file_exists":
+            return ShellStep()
+        message = " ".join(str(inputs.get("error_message") or "Gate condition failed").split())
+        return ShellStep((for_each([str(inputs["value"])], 'test -e "$file"', f"is missing: {message}"),))
+
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         kwargs.pop("context", None)
         value = kwargs.get("value")
@@ -1106,20 +1124,34 @@ class _MergeContract(FlowControlNode):
         }
 
     async def run(self, **kwargs: Any) -> dict[str, Any]:
-        kwargs.pop("context", None)
-        num_inputs = self._bounded_int(kwargs.get("num_inputs", 2), "merge num_inputs", 1, 10)
-        strategy = self._choice(
+        return self._merged(kwargs)
+
+    @classmethod
+    def OUTPUTS_BEFORE_THE_RUN(cls, inputs: dict[str, Any], step_dir: Path) -> dict[str, Any] | None:
+        # zip makes rows that only Python has a form for.
+        outputs: dict[str, Any] = cls._merged(inputs)["outputs"]
+        return None if inputs.get("strategy") == "zip" else outputs
+
+    @classmethod
+    def IN_A_SHELL(cls, inputs: dict[str, Any], step_dir: Path) -> ShellStep | None:
+        # What it joins stands in the commands of the steps behind it.
+        return ShellStep()
+
+    @classmethod
+    def _merged(cls, kwargs: dict[str, Any]) -> dict[str, Any]:
+        num_inputs = cls._bounded_int(kwargs.get("num_inputs", 2), "merge num_inputs", 1, 10)
+        strategy = cls._choice(
             kwargs.get("strategy", "append") or "append",
             "merge strategy",
             ("append", "zip", "dict_merge", "first_valid", "last_valid", "interleave"),
         )
-        wait_mode = self._choice(
+        wait_mode = cls._choice(
             kwargs.get("wait_mode", "all") or "all",
             "merge wait_mode",
             ("all", "any", "first_n"),
         )
-        wait_n = self._bounded_int(kwargs.get("wait_n", 1), "merge wait_n", 1, 10)
-        timeout = self._bounded_float(kwargs.get("timeout", 0.0) or 0.0, "merge timeout", 0.0, 86400.0)
+        wait_n = cls._bounded_int(kwargs.get("wait_n", 1), "merge wait_n", 1, 10)
+        timeout = cls._bounded_float(kwargs.get("timeout", 0.0) or 0.0, "merge timeout", 0.0, 86400.0)
         ignore_none = bool(kwargs.get("ignore_none", True))
 
         values: list[Any] = []
@@ -1133,16 +1165,16 @@ class _MergeContract(FlowControlNode):
                 f"Merge timed out after {timeout:g}s waiting for all inputs ({len(values)}/{num_inputs} received)"
             )
 
-        values = self._apply_wait_mode(values, wait_mode, wait_n)
+        values = cls._apply_wait_mode(values, wait_mode, wait_n)
         kept = [value for value in values if value is not None]
         if not ignore_none and strategy not in {"first_valid", "last_valid"}:
             kept = values
             if strategy == "zip":
                 # a branch without a value becomes a column of None, so the
                 # remaining branches stay in their own position
-                rows = max((len(self._as_sequence(value)) for value in kept if value is not None), default=0)
+                rows = max((len(cls._as_sequence(value)) for value in kept if value is not None), default=0)
                 kept = [[None] * rows if value is None else value for value in kept]
-        merged = self._merge_values(kept, strategy)
+        merged = cls._merge_values(kept, strategy)
         return {
             "outputs": {
                 "merged": merged,

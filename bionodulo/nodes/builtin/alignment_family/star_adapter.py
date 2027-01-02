@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.in_shell import left_out_in_a_shell
 
 
 STAR_INDEX_MARKERS = (
@@ -51,6 +52,7 @@ def path_value(value: Any) -> str | None:
     return path if path.strip() else None
 
 
+@left_out_in_a_shell(None)
 def unfinished_star_genome(genome_dir: Path) -> str | None:
     """What a genome built with an annotation lacks, or None when it is whole.
 

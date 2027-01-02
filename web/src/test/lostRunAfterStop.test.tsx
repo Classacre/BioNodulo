@@ -114,6 +114,8 @@ async function editor({ editorMode = true, row = (id: string) => id, open = work
       await arrives(() => sent.length === before + 1);
     },
     stop: async () => { act(() => { void stopActiveRun(); }); await tick(); },
+    /** What the editor inside a chat asks every few seconds. */
+    startedElsewhere: () => view.result.current.startedElsewhere(),
     changeTeam: async () => { view.rerender(props('team-b')); await tick(); },
   };
 }
@@ -472,5 +474,19 @@ describe('the messages about a stopped run', () => {
       title: `Una ejecución detenida de "${i18n.t('common.untitled')}" aún podría iniciarse`,
     })]);
     await setLanguage('en');
+  });
+
+  it('is cancelled also when a reading for runs started elsewhere saw it while its answer was still out', async () => {
+    const ed = await editor();
+    await ed.press();
+    mocks.list.mockResolvedValue([summary('late')]);
+    const reading = ed.startedElsewhere();
+    await tick();
+    await ed.stop();
+    sent[0].lose();
+    // Not a run started elsewhere: it may be the one that was lost, which its own readings decide.
+    await expect(reading).resolves.toBeNull();
+    await arrives(() => cancelled().length === 1);
+    expect(cancelled()).toEqual(['late']);
   });
 });

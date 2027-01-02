@@ -223,7 +223,7 @@ EXAMPLE_DATA_MANIFEST: list[DataFile] = [
     DataFile("differential_expression", "transcriptome.fa", "https://ftp.ensembl.org/pub/current_fasta/saccharomyces_cerevisiae/cdna/Saccharomyces_cerevisiae.R64-1-1.cdna.all.fa.gz", gunzip=True, description="S. cerevisiae R64-1-1 cDNA"),
 
     # phylogenetics — real NCBI 16S accessions via E-utilities efetch
-    DataFile("phylogenetics", "16s_sequences.fasta", "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=NR_024570.1,NR_027552.1,NR_036781.1,NR_026078.1,NR_028747.1&rettype=fasta&retmode=text", description="Five bacterial 16S rRNA sequences (NCBI)"),
+    DataFile("phylogenetics", "16s_sequences.fasta", "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=NR_024570.1,NR_027552.1,NR_118997.2,NR_026078.1,NR_074910.1&rettype=fasta&retmode=text", description="Five bacterial 16S rRNA sequences (NCBI)"),
 
     # biopython — real CDS (NCBI) + airway counts/metadata (bioconnector workshops)
     DataFile("biopython", "coding_sequences.fasta", "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=J01749.1&rettype=fasta_cds_na&retmode=text", description="pBR322 coding sequences (NCBI)"),

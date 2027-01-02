@@ -52,6 +52,7 @@ class NimInferenceNode(BaseNode):
     """Shared contract for NVIDIA NIM inference nodes."""
 
     NODE_ID = ""
+    ONLINE_SERVICE = "NVIDIA NIM"
     CATEGORY = "ai"
     REQUIRES_EXTERNAL_TOOLS = False
     REQUIRED_EXECUTABLES: list[str] = []

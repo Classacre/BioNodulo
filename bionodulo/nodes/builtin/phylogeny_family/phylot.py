@@ -91,6 +91,7 @@ class PhyloTNode(BaseNode):
     """Generate taxonomy-derived trees through the PhyloT web service."""
 
     NODE_ID = "phylot"
+    ONLINE_SERVICE = "phyloT"
     DISPLAY_NAME = "PhyloT"
     CATEGORY = "phylogeny"
     DESCRIPTION = (

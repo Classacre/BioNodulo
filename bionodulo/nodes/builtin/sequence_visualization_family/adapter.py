@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bionodulo.core.paths import helper_folder, helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
-from bionodulo.nodes.command_node import NodeConfigError
+from bionodulo.nodes.command_node import NodeConfigError, only_runs_its_command
 from bionodulo.nodes.scripts import script_path
 from .circos_config import (
     HEX_COLOUR,
@@ -56,6 +56,7 @@ class _MappedOutputContract(ToolsIUCCommandContract):
             for name, path in zip(cls.RETURN_NAMES, planned_paths, strict=False)
         }
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         planned = await super().run(**kwargs)
         mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in planned])

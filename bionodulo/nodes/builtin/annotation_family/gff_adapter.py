@@ -13,6 +13,7 @@ from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import (
     pin_contract,
 )
 from bionodulo.nodes.table_columns import UnpacksTablesNode
+from bionodulo.nodes.command_node import only_runs_its_command
 
 class GtfToBed12Node(CommandNode):
     """Convert GTF gene annotations to BED12."""
@@ -410,6 +411,7 @@ class GffReadNode(UnpacksTablesNode):
             raise ValueError("gffread must plan at least one physical output artifact")
         return mapped
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         result = await super().run(**kwargs)
         mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in result])
@@ -857,6 +859,7 @@ class GffCompareNode(UnpacksTablesNode):
             raise ValueError(f"gffcompare did not plan required output(s): {', '.join(sorted(missing))}")
         return mapped
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         result = await super().run(**kwargs)
         mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in result])

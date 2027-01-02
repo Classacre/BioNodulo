@@ -72,19 +72,22 @@ export function cloudOutputNodeId(output: CloudPreviewOutput, teamId: string, ru
 /**
  * Evidence belongs to the latest attempt of this workflow. A newer incomplete
  * or failed attempt suppresses every older cloud preview, even for legacy runs
- * whose complete execution plan is unknown.
+ * whose complete execution plan is unknown. Without `teamId` (the desktop app,
+ * which lists only runs started there) the team is the one the run's results are stored for.
  */
-export function deriveCloudNodeOutputs(runs: RunRecord[], workflow: Workflow, teamId: string): Record<string, { runId: string; outputs: CloudPreviewOutput[] }> {
-  if (!workflow.id || !teamId) return {};
+export function deriveCloudNodeOutputs(runs: RunRecord[], workflow: Workflow, teamId?: string): Record<string, { runId: string; outputs: CloudPreviewOutput[] }> {
+  if (!workflow.id) return {};
   const run = latestCloudRunForWorkflow(runs, workflow.id);
   if (!run || run.status !== 'completed') return {};
+  const team = teamId ?? run.cloud_outputs?.[0]?.key.split('/')[0];
+  if (!team) return {};
   const observed = new Set([...run.execution_plan, ...run.node_statuses.map(node => node.node_id)]);
   const failedNodes = new Set(run.node_statuses.filter(node => node.status === 'error' || node.status === 'skipped').map(node => node.node_id));
   const byNode = new Map<string, CloudPreviewOutput[]>();
   for (const raw of run.cloud_outputs || []) {
     const output = withoutCloudDownloadUrl(raw);
-    const nodeId = cloudOutputNodeId(output, teamId, run.run_id);
-    if (!nodeId || !observed.has(nodeId) || failedNodes.has(nodeId) || !cloudPreviewKind(output)) continue;
+    const nodeId = cloudOutputNodeId(output, team, run.run_id);
+    if (!nodeId || !observed.has(nodeId) || failedNodes.has(nodeId)) continue;
     // Generated head summaries are useful in history, but do not replace the
     // actual plot/report of a node on the canvas.
     if (output.key.includes('/_head_preview/')) continue;
@@ -96,13 +99,14 @@ export function deriveCloudNodeOutputs(runs: RunRecord[], workflow: Workflow, te
     const executedNode = run.cloud_preview_graph?.nodes.find(candidate => candidate.id === node.id);
     if (run.cloud_preview_graph && executedNode?.type !== node.type) continue;
     let outputs = byNode.get(node.id) || [];
-    if (['image_preview', 'html_preview'].includes(node.type) && outputs.length === 0 && run.cloud_preview_graph) {
+    const wanted = node.type === 'image_preview' ? 'image' : node.type === 'html_preview' ? 'html' : null;
+    if (wanted && !outputs.some(output => cloudPreviewKind(output) === wanted) && run.cloud_preview_graph) {
       const incoming = run.cloud_preview_graph.edges.filter(edge => edge.to.node === node.id && edge.to.input === 'file');
       if (incoming.length === 1 && observed.has(incoming[0].from.node)) {
         // The immutable output manifest lacks output-port metadata. Present all
         // compatible artifacts from the exact upstream node for explicit choice,
         // rather than guessing a port from a filename or choosing the first one.
-        outputs = (byNode.get(incoming[0].from.node) || []).filter(output => cloudPreviewKind(output) === (node.type === 'image_preview' ? 'image' : 'html'));
+        outputs = [...(byNode.get(incoming[0].from.node) || []).filter(output => cloudPreviewKind(output) === wanted), ...outputs];
       }
     }
     if (outputs.length) result[node.id] = { runId: run.run_id, outputs };

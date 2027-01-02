@@ -8,7 +8,7 @@ from typing import Any
 
 from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin.annotation_family.staging import stage_file
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, only_runs_its_command
 
 
 def _path_value(value: Any) -> str | None:
@@ -492,6 +492,7 @@ class RasusaNode(CommandNode):
             return {"paired_reads": planned_paths}
         return {"single_reads": planned_paths[0]}
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         result = await super().run(**kwargs)
         if not isinstance(result, tuple):

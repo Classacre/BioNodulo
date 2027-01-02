@@ -6,10 +6,15 @@
 import { memo, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { ResultListButton } from '../../components/canvas/NodeResultMenu';
 import Icon from '../../components/ui/Icon';
 import { paramLabel } from '../../utils/paramLabels';
 import type { NodeOutputValue } from '../../types';
+import { isHeadPage } from '../../utils/nodePreview';
 import { useOpenResult } from './openResult';
+import { chooseResult } from './resultChoice';
+import { inOrder, resultKind } from './resultKind';
+import type { StepResult } from './stepResults';
 import {
   classifyOutput,
   fileName,
@@ -21,6 +26,7 @@ import {
   shortPaths,
   type NodeResult,
 } from './runResults';
+import '../../i18n/locales/en-surfaces/canvas';
 import '../../i18n/locales/en-surfaces/runFeedback';
 
 /** Output rows shown on the node before "+N more". */
@@ -43,7 +49,8 @@ function copyText(text: string): void {
   void navigator.clipboard?.writeText(text).catch(() => {});
 }
 
-function useCopied(): [string | null, (key: string, text: string) => void] {
+/** What was copied a moment ago, by its key, and the way to copy. */
+export function useCopied(): [string | null, (key: string, text: string) => void] {
   const [copied, setCopied] = useState<string | null>(null);
   return [copied, (key, text) => {
     copyText(text);
@@ -52,13 +59,15 @@ function useCopied(): [string | null, (key: string, text: string) => void] {
   }];
 }
 
-function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
+function OutputRow({ nodeId, name, value, result, nodePaths, onStep, copied, onCopy }: {
   nodeId: string;
   name: string;
   value: NodeOutputValue;
   result: NodeResult;
   /** Every file output of the node, to tell which one its preview shows. */
   nodePaths: readonly string[];
+  /** The row stands on the step itself. */
+  onStep: boolean;
   copied: boolean;
   onCopy: (key: string, text: string) => void;
 }) {
@@ -71,6 +80,13 @@ function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
   if (classifyOutput(value) === 'path') {
     const file = fileName(text);
     const preview = previewForOutput(text, result.previewPath, nodePaths);
+    const open = () => {
+      const opened = { runId: result.runId, nodeId, path: text, retry: result.previewRetry };
+      if (!onStep) { openResult(opened, preview); return; }
+      // A view made from the file is a result of its own on the step: a name there opens what it names.
+      chooseResult(nodeId, { path: text, kind: resultKind(text), output: name });
+      openResult(opened, preview && isHeadPage(preview) ? preview : null);
+    };
     return (
       <div className="node-run-output is-path">
         <span className="node-run-output-name" title={label}>{label}</span>
@@ -78,7 +94,7 @@ function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
           type="button"
           className="node-run-output-chip nodrag"
           title={t('runFeedback.openPreview', { path: text })}
-          onClick={() => openResult({ runId: result.runId, nodeId, path: text, retry: result.previewRetry }, preview)}
+          onClick={event => { if (event.detail < 2) open(); }}
         >
           {file}
         </button>
@@ -109,36 +125,55 @@ function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
   );
 }
 
+type Output = [name: string, value: NodeOutputValue];
+const isFile = ([, value]: Output) => classifyOutput(value) === 'path';
+
+/** The files in the order in which the step shows them, as after a run in the cloud; each value stays where it is. */
+function withFilesInOrder(entries: Output[]): Output[] {
+  const files = inOrder(entries.filter(isFile).map(entry => ({ entry, kind: resultKind(outputText(entry[1])) })));
+  return entries.map(entry => (isFile(entry) ? files.shift()!.entry : entry));
+}
+
 /**
  * The outputs of a finished node as rows and chips: the first `limit`, then
- * "+N more", which opens the node's log; every one without a limit.
+ * "+N more"; every one without a limit. `onStep`: they stand on the step, which
+ * shows first what was opened there. "+N more" opens the list of its `files`,
+ * or the node's log where one that is not shown is a value, which only the log has.
  */
-export function NodeRunOutputs({ nodeId, result, limit }: { nodeId: string; result: NodeResult; limit?: number }) {
+export function NodeRunOutputs({ nodeId, result, limit, onStep = false, files }: {
+  nodeId: string; result: NodeResult; limit?: number; onStep?: boolean; files?: StepResult[];
+}) {
   const { t } = useTranslation();
   const openLogs = useSetAtom(nodeLogsTargetAtom);
   const [copied, copy] = useCopied();
-  const entries = Object.entries(result.outputs ?? {});
+  const given: Output[] = Object.entries(result.outputs ?? {});
+  const entries = onStep ? withFilesInOrder(given) : given;
   const shown = limit === undefined ? entries : entries.slice(0, limit);
   const hidden = entries.length - shown.length;
-  const nodePaths = entries.filter(([, value]) => classifyOutput(value) === 'path').map(([, value]) => outputText(value));
+  const nodePaths = entries.filter(isFile).map(([, value]) => outputText(value));
   return (
     <>
       {shown.map(([name, value]) => (
         <OutputRow
-          key={name} nodeId={nodeId} name={name} value={value} result={result} nodePaths={nodePaths}
+          key={name} nodeId={nodeId} name={name} value={value} result={result} nodePaths={nodePaths} onStep={onStep}
           copied={copied === name} onCopy={copy}
         />
       ))}
-      {hidden > 0 && (
+      {hidden > 0 && (files?.length && entries.slice(shown.length).every(isFile) ? (
+        <ResultListButton results={files} label={t('canvas.allResults')} className="node-run-link node-run-more">
+          {t('runFeedback.more', { count: hidden })}
+        </ResultListButton>
+      ) : (
         <button type="button" className="node-run-link node-run-more nodrag" onClick={() => openLogs(nodeId)}>
           {t('runFeedback.more', { count: hidden })}
         </button>
-      )}
+      ))}
     </>
   );
 }
 
-function NodeRunResult({ nodeId }: { nodeId: string }) {
+/** `namedFor`: the run whose only file is named right below, by the frame that shows it. `files`: what the eye lists. */
+function NodeRunResult({ nodeId, namedFor, files }: { nodeId: string; namedFor?: string; files?: StepResult[] }) {
   const { t } = useTranslation();
   const result = useAtomValue(nodeResultAtomFamily(nodeId));
   const openLogs = useSetAtom(nodeLogsTargetAtom);
@@ -167,11 +202,12 @@ function NodeRunResult({ nodeId }: { nodeId: string }) {
   }
 
   if ((result.status !== 'completed' && result.status !== 'cached') || !result.outputs) return null;
-  if (Object.keys(result.outputs).length === 0) return null;
+  const count = Object.keys(result.outputs).length;
+  if (count === 0 || (count === 1 && result.runId === namedFor)) return null;
 
   return (
     <div className="node-run-result nodrag" {...staleProps}>
-      <NodeRunOutputs nodeId={nodeId} result={result} limit={VISIBLE_OUTPUTS} />
+      <NodeRunOutputs nodeId={nodeId} result={result} limit={VISIBLE_OUTPUTS} onStep files={files} />
     </div>
   );
 }

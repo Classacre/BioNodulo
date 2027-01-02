@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, only_runs_its_command
 
 from .evidence import attach_evidence
 
@@ -133,6 +133,7 @@ class EggNOGMapperNode(CommandNode):
         prefix = str(inputs.get("prefix", "annotations"))
         return [node_out / f"{prefix}.emapper.annotations"]
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         # Skip the legacy post-run copy, which targets a filename eggNOG-mapper never creates.
         return await CommandNode.run(self, **kwargs)

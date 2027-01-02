@@ -39,6 +39,7 @@ class SRADownloadNode(BaseNode):
     """Prefetch and convert one or more SRA run accessions, one at a time."""
 
     NODE_ID = "sra_download"
+    ONLINE_SERVICE = "NCBI"
     DISPLAY_NAME = "SRA Download"
     CATEGORY = "databases"
     DESCRIPTION = "Prefetch SRA runs and convert them to FASTQ or FASTA with SRA Toolkit 3.4.1."

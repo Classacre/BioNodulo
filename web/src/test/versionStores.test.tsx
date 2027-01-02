@@ -32,6 +32,9 @@ const on = (method: string, start: string, body: unknown, status = 200) => {
   answers.unshift(request => (request.method === method && request.url.includes(start) ? { status, body } : undefined));
 };
 const requests = () => sent.filter(request => request.url.includes('version')).map(({ method, url }) => `${method} ${url}`);
+/** What the audit log of this computer is told besides the edits. */
+const logged = () => sent.filter(request => request.url.endsWith('/workflow_audit') && request.body?.action !== 'update')
+  .map(({ body }) => [body!.workflow_id, body!.action, body!.person]);
 const bodies = () => sent.filter(request => request.url.includes('version') && request.body).map(request => request.body!);
 
 beforeEach(() => {
@@ -48,7 +51,9 @@ beforeEach(() => {
     return new Response(answer.status === 204 ? null : JSON.stringify(answer.body), { status: answer.status ?? 200, headers: { 'Content-Type': 'application/json' } });
   }));
 });
-afterEach(() => {
+afterEach(async () => {
+  // A write of one test is not logged in the next.
+  await vi.dynamicImportSettled();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   setCommandContext(null);
@@ -99,12 +104,13 @@ describe('a workflow on this computer', () => {
     let changed: boolean | undefined;
     await act(async () => { changed = await own().restore('v1'); });
     expect(changed).toBe(true);
-    expect(requests()).toEqual(['GET /api/workflow_versions/v1', 'POST /api/workflow_versions']);
+    expect(requests().slice(0, 2)).toEqual(['GET /api/workflow_versions/v1', 'POST /api/workflow_versions']);
     expect(bodies()[0]).toMatchObject({
       workflow_id: 'wf', kind: 'before_restore', saved_at: '2026-12-26T09:00:00.000Z', saved_by: '',
       definition: { id: 'wf', name: 'Mine', nodes: [{ id: 'a', params: { v: 'edited' } }] },
     });
     expect(values()).toEqual(['a=old', 'b=old']);
+    expect(logged()).toEqual([['wf', 'version_restore', '']]);
     // Whoever made it: a queue mode waits for a press of Run.
     expect(foreignContent.has('wf')).toBe(true);
 
@@ -116,12 +122,55 @@ describe('a workflow on this computer', () => {
     expect(values()).toEqual(['a=old', 'b=old']);
   });
 
+  it('logs a restore once, with what it changed, apart from the edits before and after it', async () => {
+    vi.useFakeTimers();
+    const { edit } = openEditor(node('a'));
+    edit('edited');
+    on('GET', '/v1', { id: 'v1', definition: document(node('b', 'old')) });
+    on('POST', 'workflow_versions', { version: {}, next_in: 600 });
+    const settle = async () => {
+      await act(async () => { await vi.advanceTimersByTimeAsync(LOCAL_SAVE_DELAY_MS); });
+      await vi.dynamicImportSettled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    };
+    await act(async () => { await own().restore('v1'); });
+    await settle();
+    edit('later');
+    await settle();
+    const names = (list: Array<{ id: string }>) => list.map(({ id }) => id).join();
+    const entries = sent.filter(request => request.url.endsWith('/workflow_audit')).map(({ body }) => {
+      const { added, removed, changed } = body!.changes as Record<'added' | 'removed' | 'changed', Array<{ id: string }>>;
+      return `${String(body!.action)} +${names(added)} -${names(removed)} ~${names(changed)}`;
+    });
+    expect(entries).toEqual(['update + - ~a', 'version_restore +b -a ~', 'update + - ~b']);
+  });
+
+  it('does not hold a restore up for an entry that does not get written', async () => {
+    vi.useFakeTimers();
+    const { edit, values } = openEditor(node('a'));
+    edit('edited');
+    on('GET', '/v1', { id: 'v1', definition: document(node('b', 'old')) });
+    on('POST', 'workflow_versions', { version: {}, next_in: 600 });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => (
+      String(init?.body).includes('"action":"update"') ? new Promise(() => undefined) : answer(input, init)));
+    let restored = false;
+    act(() => { void own().restore('v1').then(() => { restored = true; }); });
+    await vi.dynamicImportSettled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    // The workflow is there at once; only the log waits.
+    expect([values(), restored, logged()]).toEqual([['b=old'], false, []]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect([restored, logged()]).toEqual([true, [['wf', 'version_restore', '']]]);
+  });
+
   it('stays as it is when its present state could not be kept', async () => {
     const { values } = openEditor(node('a'));
     on('GET', '/v1', { id: 'v1', definition: document(node('b')) });
     on('POST', 'workflow_versions', { detail: 'disk full' }, 500);
     await act(async () => { await expect(own().restore('v1')).rejects.toMatchObject({ status: 500 }); });
     expect(values()).toEqual(['a=1']);
+    expect(logged()).toEqual([]);
   });
 
   it('is not touched, and nothing is kept, for a version that holds just that', async () => {
@@ -165,6 +214,7 @@ describe('a workflow on this computer', () => {
     expect(bodies()).toEqual([
       expect.objectContaining({ kind: 'named', name: 'Before the review', saved_by: 'Ada' }), { name: 'Another word' },
     ]);
+    expect(logged()).toEqual([['wf', 'version_save', 'Ada'], ['wf', 'version_delete', 'Ada']]);
   });
 
   it('says what a refusal means', async () => {

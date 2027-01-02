@@ -1,97 +1,96 @@
-// Inline run-output preview rendered at the bottom of a node body. Images
-// render inline (click opens the lightbox), a table shows its first rows and a
-// text its first lines (fetched once per run/node, cached), any other page a
-// chip that opens it. Only the node's LATEST run may supply a preview (see
-// deriveLatestPreviews), so a running or failed rerun cannot be mistaken for
-// evidence produced by an earlier successful run; one from before the last
-// change to the workflow says so, and so does one that cannot be compared with it.
-// The pictures of a cloud run stand in the same frame. A picture has its room
-// before it is there, so that the steps below do not move when it comes.
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useAtomValue, useSetAtom } from 'jotai';
-import { selectAtom } from 'jotai/utils';
+// What the last run left, at the bottom of a step: one result in a frame, a
+// picture before the first rows of a table and those before the first lines of
+// another text, and two arrows through all of them. What a person opened there
+// comes first instead, also after the next run (resultChoice.ts). A web page is
+// never drawn here: a button opens it. Only the LATEST run of the step may
+// supply a result, so a running or failed rerun cannot be mistaken for evidence
+// produced by an earlier successful run; one from before the last change to the
+// workflow says so, and so does one that cannot be compared with it.
+// Only the start of a file is read, and only for a step in sight. A picture and
+// a table have their room before they are there, so that the steps below do not
+// move when they come.
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { nodePreviewsAtom } from '../../state/nodePreviews';
-import { cloudPreviewSelectionAtom } from '../../state/cloudPreview';
-import { htmlPreviewStateAtom } from '../../state/lightboxAtoms';
+import { isTooLarge } from '../../features/cloudRuns/cloudResults';
+import { useCopied } from '../../features/runFeedback/NodeRunResult';
+import { firstShown, resultChoiceAtom, type ResultChoice } from '../../features/runFeedback/resultChoice';
+import { useResultRead, type ResultReading } from '../../features/runFeedback/resultReads';
+import { fileName } from '../../features/runFeedback/runResults';
 import {
-  cloudResultsAgeAtom, isTooLarge, picturesOf, useCloudPicture, useCloudResults, type CloudResults,
-} from '../../features/cloudRuns/cloudPictures';
-import { cloudPreviewScopeAtom } from '../../features/cloudRuns/readCloudOutput';
-import { useOpenResult } from '../../features/runFeedback/openResult';
-import { classifyOutput, fileName, nodeResultAtomFamily, stalePreviewsAtom } from '../../features/runFeedback/runResults';
-import { uncheckedPreviewsAtom } from '../../features/runs/previewRecords';
-import {
-  isHeadPage,
-  isRawText,
-  previewKindForPath,
-  previewUrl,
-  samePreview,
-  type NodePreviewRef,
-} from '../../utils/nodePreview';
-import type { CloudPreviewOutput } from '../../utils/cloudPreview';
+  pageOnStep, shownOnStep, useResultsAge, useStepResults, type ShownResult, type StepResult, type StepResults,
+} from '../../features/runFeedback/stepResults';
 import { formatBytes } from '../../utils/formatBytes';
+import { isHeadPage } from '../../utils/nodePreview';
 import Icon from '../ui/Icon';
 import { canvasLowDetailAtom } from './ZoomLod';
 import '../../i18n/locales/en-surfaces/canvas';
 import '../../i18n/locales/en-surfaces/runFeedback';
 
-type Start = typeof import('./previewStart');
+type HeadView = typeof import('./previewStart')['PreviewHeadView'];
 
-interface PreviewStart {
-  src: string;
-  /** Null for a page that is not one of the engine's own. */
-  head: Awaited<ReturnType<Start['readPreviewStart']>>;
-  /** Draws it; missing when it could not be read. */
-  View?: Start['PreviewHeadView'];
-}
+/** The part that draws rows and lines. It is there once the first start of a file is read, which needs it too. */
+let headView: HeadView | null = null;
 
-/** The start of the preview's file; null while it is not there. */
-function usePreviewStart(src: string, kind: 'table' | 'text' | 'page' | null): PreviewStart | null {
-  const [start, setStart] = useState<PreviewStart | null>(null);
+/** Draws rows and lines; null while the part is on its way. */
+function useHeadView(wanted: boolean): HeadView | null {
+  const [view, setView] = useState<{ View: HeadView } | null>(headView && { View: headView });
+  const missing = wanted && !view;
   useEffect(() => {
-    if (!kind) return undefined;
+    if (!missing) return undefined;
     let cancelled = false;
-    import('./previewStart').then(async ({ readPreviewStart, PreviewHeadView }) => {
-      const head = await readPreviewStart(src, kind);
-      if (!cancelled) setStart({ src, head, View: PreviewHeadView });
-    }).catch(() => { if (!cancelled) setStart({ src, head: null }); });
+    import('./previewStart').then(({ PreviewHeadView }) => {
+      headView = PreviewHeadView;
+      if (!cancelled) setView({ View: PreviewHeadView });
+    }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [src, kind]);
-  // Another file's rows are not shown under this one's name.
-  return start?.src === src ? start : null;
+  }, [missing]);
+  return view?.View ?? null;
 }
 
 interface FrameProps {
-  kind: string;
+  result: StepResult;
   name: string;
-  path: string;
   stale: boolean;
   unchecked: boolean;
-  collapsed: boolean;
-  onCollapse: (collapsed: boolean) => void;
+  /** Undefined where there is nothing to fold: the bar is all there is. */
+  collapsed?: boolean;
+  onCollapse?: (collapsed: boolean) => void;
   onOpen: () => void;
-  children: ReactNode;
+  /** It is the only file of the step, which has no row with its path then. */
+  alone: boolean;
+  frameRef?: { current: HTMLDivElement | null };
+  /** Two arrows, where the step left several results. */
+  pager?: ReactNode;
+  children?: ReactNode;
 }
 
 /** The bar with the name, what it says of its age, and what it frames. */
-function PreviewFrame({ kind, name, path, stale, unchecked, collapsed, onCollapse, onOpen, children }: FrameProps) {
+function PreviewFrame({ result, name, stale, unchecked, collapsed, onCollapse, onOpen, alone, frameRef, pager, children }: FrameProps) {
   const { t } = useTranslation();
+  const { path, kind, cloud } = result;
   return (
-    <div className="bio-node-preview nodrag" data-preview-kind={kind} data-stale={stale || undefined} data-unchecked={unchecked || undefined}>
+    <div
+      ref={frameRef} className="bio-node-preview nodrag" data-preview-kind={kind} data-stale={stale || undefined} data-unchecked={unchecked || undefined}
+      // A double click names a step anew or enters it. Here it is a click on a result, twice.
+      onDoubleClick={event => event.stopPropagation()}
+    >
       <div className="bio-node-preview-bar">
-        <button
-          type="button"
-          className="bio-node-preview-toggle nodrag"
-          onClick={() => onCollapse(!collapsed)}
-          title={collapsed ? t('canvas.previewExpand') : t('canvas.previewCollapse')}
-          aria-expanded={!collapsed}
-        >
-          <span aria-hidden className={`bio-node-preview-chevron ${collapsed ? 'collapsed' : ''}`}>▾</span>
-          <span className="bio-node-preview-name" title={path}>{name}</span>
-        </button>
+        {collapsed === undefined ? <span className="bio-node-preview-name" title={path}>{name}</span> : (
+          <button
+            type="button"
+            className="bio-node-preview-toggle nodrag"
+            onClick={() => onCollapse?.(!collapsed)}
+            title={collapsed ? t('canvas.previewExpand') : t('canvas.previewCollapse')}
+            aria-expanded={!collapsed}
+          >
+            <span aria-hidden className={`bio-node-preview-chevron ${collapsed ? 'collapsed' : ''}`}>▾</span>
+            <span className="bio-node-preview-name" title={path}>{name}</span>
+          </button>
+        )}
         {stale && <span className="bio-node-preview-stale" title={t('runFeedback.staleTitle')}>{t('runFeedback.staleTag')}</span>}
         {unchecked && <span className="bio-node-preview-stale" title={t('runFeedback.uncheckedTitle')}>{t('runFeedback.uncheckedTag')}</span>}
+        {alone && !cloud && <CopyPath path={path} />}
         <button
           type="button"
           className="bio-node-preview-open nodrag"
@@ -102,22 +101,45 @@ function PreviewFrame({ kind, name, path, stale, unchecked, collapsed, onCollaps
           <Icon name="maximize" size={11} />
         </button>
       </div>
-      {!collapsed && children}
+      {/* Above what it goes through: a picture, a table and folded lines differ in height, and the arrows stay under the pointer. */}
+      {pager}
+      {/* Stays while its content changes: what is awaited in it is not awaited anew with every arrow (canvas.css). */}
+      <div className="bio-node-preview-body">{children}</div>
     </div>
   );
 }
 
-/** Which of several pictures stands there: the first, until a person goes on, and again after another run. */
-function usePictureAt(count: number, runId: string): [number, (at: number) => void] {
-  const [chosen, setChosen] = useState({ runId, at: 0 });
-  const at = chosen.runId === runId && chosen.at < count ? chosen.at : 0;
-  return [at, next => setChosen({ runId, at: (next + count) % count })];
+/** Copies where the file lies on this computer. */
+function CopyPath({ path }: { path: string }) {
+  const { t } = useTranslation();
+  const [copied, copy] = useCopied();
+  const label = t('runFeedback.copyPath', { path });
+  return (
+    <button
+      type="button" className="bio-node-preview-open bio-node-preview-copy nodrag" aria-label={label} title={copied ? t('runFeedback.copied') : label}
+      onClick={() => copy(path, path)}
+    >
+      <Icon name={copied ? 'check' : 'copy'} size={11} />
+    </button>
+  );
 }
 
-/** "1 of 3" between two arrows, under the pictures of a step that left several. */
-function PicturePager({ at, count, onGo }: { at: number; count: number; onGo: (at: number) => void }) {
+/**
+ * Which of several results stands there: the one chosen on this step, until the
+ * person goes on. To look is not to choose: another run, or a choice, ends it.
+ */
+function useResultAt(results: readonly ShownResult[], runId: string, choice: ResultChoice | null): [number, (at: number) => void] {
+  const [looked, setLooked] = useState<{ runId: string; choice: ResultChoice | null; key: string } | null>(null);
+  const at = looked?.runId === runId && looked.choice === choice ? results.findIndex(({ key }) => key === looked.key) : -1;
+  return [
+    at >= 0 ? at : firstShown(results, choice),
+    next => setLooked({ runId, choice, key: results[(next + results.length) % results.length].key }),
+  ];
+}
+
+/** "1 of 3" between two arrows, over the results of a step that left several. */
+function ResultPager({ at, count, onGo }: { at: number; count: number; onGo: (at: number) => void }) {
   const { t } = useTranslation();
-  if (count < 2) return null;
   const arrow = (to: number, icon: string, label: string) => (
     <button type="button" className="bio-node-preview-open nodrag" aria-label={label} title={label} onClick={() => onGo(to)}>
       <Icon name={icon} size={12} />
@@ -125,82 +147,50 @@ function PicturePager({ at, count, onGo }: { at: number; count: number; onGo: (a
   );
   return (
     <div className="bio-node-preview-pager">
-      {arrow(at - 1, 'chevronLeft', t('canvas.pictureEarlier'))}
-      <span aria-live="polite">{t('canvas.picturePlace', { number: at + 1, count })}</span>
-      {arrow(at + 1, 'chevronRight', t('canvas.pictureLater'))}
+      {arrow(at - 1, 'chevronLeft', t('canvas.resultEarlier'))}
+      <span aria-live="polite">{t('canvas.resultPlace', { number: at + 1, count })}</span>
+      {arrow(at + 1, 'chevronRight', t('canvas.resultLater'))}
     </div>
   );
 }
 
-/** A sentence in the place of a picture, with what can be done about it. */
-function NoPicture({ text, reason, action, onAct }: { text: string; reason?: string; action: string; onAct: () => void }) {
+/** A sentence in the place of a result, with what can be done about it. */
+function Instead({ text, reason, action, onAct }: { text: string; reason?: string; action?: string; onAct?: () => void }) {
   return (
     <>
       <span className="bio-node-preview-note" title={reason || undefined}>{text}</span>
-      <button type="button" className="bio-node-preview-chip nodrag" onClick={onAct}>{action}</button>
+      {action && <button type="button" className="bio-node-preview-chip nodrag" onClick={onAct}>{action}</button>}
     </>
   );
 }
 
-/** The picture at `src`, or a line when it is none that can be drawn. Give it a key per picture. */
+/** A click opens; the second one of a double click does not open it again. */
+const onClick = (open: () => void) => (event: MouseEvent) => { if (event.detail < 2) open(); };
+
+/** A picture of this computer that did not come is asked for again by itself: a run that ends still writes into its pictures. */
+const PICTURE_TRIES = 3;
+const PICTURE_WAIT_MS = 1000;
+
+/** The picture at `src`, or a line when it is none that can be drawn. Give it a key per address. `onAgain` fetches anew one that is here as bytes. */
 function Picture({ src, name, onOpen, onAgain }: { src: string; name: string; onOpen: () => void; onAgain?: () => void }) {
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
+  const tries = useRef(0);
+  const waits = failed && !onAgain && tries.current < PICTURE_TRIES;
+  useEffect(() => {
+    if (!waits) return undefined;
+    const timer = setTimeout(() => setFailed(false), PICTURE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waits]);
+  if (waits) return <span className="bio-node-preview-note">{t('common.loading')}</span>;
   if (failed) {
     return (
-      <NoPicture text={t('canvas.pictureFailed')} action={t('common.retry')}
+      <Instead text={t('canvas.pictureFailed')} action={t('common.retry')}
         onAct={() => { setFailed(false); onAgain?.(); }} />
     );
   }
-  return <img className="bio-node-preview-img nodrag" src={src} alt={name} decoding="async" onClick={onOpen} onError={() => setFailed(true)} />;
-}
-
-function NodePreviewBody({ preview, stale, unchecked }: { preview: NodePreviewRef; stale: boolean; unchecked: boolean }) {
-  const { t } = useTranslation();
-  const openResult = useOpenResult();
-  const openPage = useSetAtom(htmlPreviewStateAtom);
-  const { pictures = [] } = preview;
-  const [at, goTo] = usePictureAt(pictures.length, preview.runId);
-  const shown = pictures.length ? { ...preview, path: pictures[at] } : preview;
-  const kind = previewKindForPath(shown.path);
-  // Per-node collapse toggle (component state only — deliberately not
-  // persisted). Open by default, except for what the engine shows of any file:
-  // the first lines of raw data would make every step twice as tall.
-  const [collapsed, setCollapsed] = useState(isRawText(shown.path));
-  const headPage = isHeadPage(shown.path);
-  const src = previewUrl(shown);
-  const start = usePreviewStart(src, kind === 'table' ? 'table' : headPage ? 'page' : isRawText(shown.path) ? 'text' : null);
-  const head = start?.head;
-  const result = useAtomValue(nodeResultAtomFamily(preview.nodeId));
-  // A page the engine made is called after the file it was made from.
-  const filename = head?.title || fileName(shown.path);
-
-  const open = () => {
-    const outputs = result?.runId === preview.runId ? Object.values(result.outputs ?? {}) : [];
-    const source = headPage ? outputs.find(value => classifyOutput(value) === 'path' && fileName(String(value)) === head?.title) : undefined;
-    if (source) openResult({ ...shown, path: String(source) }, shown.path);
-    else if (headPage) openPage({ src, title: filename, filename: fileName(shown.path), path: shown.path });
-    else openResult(shown);
-  };
-
-  return (
-    <PreviewFrame kind={kind} name={filename} path={shown.path} stale={stale} unchecked={unchecked}
-      collapsed={collapsed} onCollapse={setCollapsed} onOpen={open}>
-      {kind === 'image' && (
-        <>
-          <div className="bio-node-preview-picture"><Picture key={src} src={src} name={filename} onOpen={open} /></div>
-          <PicturePager at={at} count={pictures.length} onGo={goTo} />
-        </>
-      )}
-      {head && start?.View && <start.View head={head} />}
-      {start && !start.View && <div className="bio-node-preview-footer">{t('canvas.previewLoadFailed')}</div>}
-      {kind === 'other' && !head && (start ? start.View : !headPage && !isRawText(shown.path)) && (
-        <button type="button" className="bio-node-preview-chip nodrag" onClick={open}>
-          {t('canvas.previewAvailable')}
-        </button>
-      )}
-    </PreviewFrame>
-  );
+  return <img className="bio-node-preview-img nodrag" src={src} alt={name} decoding="async" onClick={onClick(onOpen)}
+    onError={() => { tries.current += 1; setFailed(true); }} />;
 }
 
 /** Whether the element is on the canvas in sight, or nearly, and large enough to see something on it. */
@@ -224,59 +214,106 @@ function useNearSight(ref: { current: HTMLElement | null }): boolean {
   return near && !lowDetail;
 }
 
-function CloudPicture({ runId, output, onOpen }: { runId: string; output: CloudPreviewOutput; onOpen: () => void }) {
+/** In the frame of a picture: it, or why it is not there. One of this computer is read by the browser once somebody can see it. */
+function PictureOf({ result, name, inSight, reading, onOpen }: {
+  result: ShownResult; name: string; inSight: boolean; reading: ResultReading; onOpen: () => void;
+}) {
   const { t, i18n } = useTranslation();
-  const place = useRef<HTMLDivElement>(null);
-  const inSight = useNearSight(place);
-  const { picture, want, again } = useCloudPicture(runId, output);
-  const tooLarge = isTooLarge(output);
-  useEffect(() => (inSight && !tooLarge ? want() : undefined), [inSight, tooLarge, want]);
+  const { src, size } = result;
+  const [seen, setSeen] = useState(inSight);
+  if (inSight && !seen) setSeen(true);
+  const { read, again } = reading;
+  const tooLarge = read?.tooLarge || (result.cloud && isTooLarge(result.cloud));
+  const address = src ? (seen ? src : undefined) : read?.url;
   return (
-    <div ref={place} className="bio-node-preview-picture">
+    <div className="bio-node-preview-picture">
       {tooLarge ? (
-        <NoPicture text={t('canvas.pictureTooLarge', { size: formatBytes(output.size, t, i18n.language) })} action={t('common.open')} onAct={onOpen} />
-      ) : !picture ? <span className="bio-node-preview-note">{t('common.loading')}</span>
-        : picture.url ? <Picture src={picture.url} name={fileName(output.name)} onOpen={onOpen} onAgain={again} />
-          : <NoPicture text={t('canvas.pictureFailed')} reason={picture.reason} action={t('common.retry')} onAct={again} />}
+        <Instead text={t('canvas.pictureTooLarge', { size: formatBytes(size ?? 0, t, i18n.language) })} action={t('common.open')} onAct={onOpen} />
+      ) : address ? <Picture key={address} src={address} name={name} onOpen={onOpen} onAgain={src ? undefined : again} />
+        : read ? <Instead text={t('canvas.pictureFailed')} reason={read.failed} action={t('common.retry')} onAct={again} />
+          : <span className="bio-node-preview-note">{t('common.loading')}</span>}
     </div>
   );
 }
 
-function CloudPictures({ nodeId, runId, pictures }: { nodeId: string; runId: string; pictures: CloudPreviewOutput[] }) {
-  const scope = useAtomValue(cloudPreviewScopeAtom);
-  const openPicture = useSetAtom(cloudPreviewSelectionAtom);
-  const stale = useAtomValue(useMemo(() => selectAtom(cloudResultsAgeAtom, age => age.stale.has(nodeId)), [nodeId]));
-  const unchecked = useAtomValue(useMemo(() => selectAtom(cloudResultsAgeAtom, age => age.unchecked?.has(nodeId) ?? true), [nodeId]));
-  const [collapsed, setCollapsed] = useState(false);
-  const [at, goTo] = usePictureAt(pictures.length, runId);
-  const output = pictures[at];
-  const open = () => { if (scope) openPicture({ runId, output, scope }); };
+/** The first rows or lines, a page that is none of the engine's own as a button, or why there is nothing. */
+function StartOf({ result, reading, onOpen }: { result: ShownResult; reading: ResultReading; onOpen: () => void }) {
+  const { t } = useTranslation();
+  const { read, again } = reading;
+  const View = useHeadView(read?.head !== undefined);
+  if (read?.page) return <PageButton onOpen={onOpen} />;
+  const shown = read?.head && View;
   return (
-    <PreviewFrame kind="image" name={fileName(output.name)} path={output.name} stale={stale} unchecked={unchecked}
-      collapsed={collapsed} onCollapse={setCollapsed} onOpen={open}>
-      <CloudPicture key={output.key} runId={runId} output={output} onOpen={open} />
-      <PicturePager at={at} count={pictures.length} onGo={goTo} />
+    <div
+      className="bio-node-preview-start" data-waits={shown ? undefined : ''} data-rows={result.kind === 'table' || undefined}
+      onClick={shown ? onClick(onOpen) : undefined}
+    >
+      {shown ? <View head={read.head!} />
+        : read?.empty ? <Instead text={t('canvas.previewEmpty')} />
+          : read?.failed !== undefined ? <Instead text={t('canvas.previewLoadFailed')} reason={read.failed} action={t('common.retry')} onAct={again} />
+            : <span className="bio-node-preview-note">{t('common.loading')}</span>}
+    </div>
+  );
+}
+
+function PageButton({ onOpen }: { onOpen: () => void }) {
+  const { t } = useTranslation();
+  return <button type="button" className="bio-node-preview-chip nodrag" onClick={onClick(onOpen)}>{t('canvas.openReport')}</button>;
+}
+
+/** Lines are folded, as raw data makes a step twice as tall, but not those a Text Preview was asked for, nor what the person chose here. */
+const foldedAtFirst = ({ kind, path, standIn }: ShownResult, chosen: boolean) => kind === 'text' && !chosen && (!isHeadPage(path) || standIn === true);
+
+function ShownResults({ nodeId, found, shown, stale, unchecked }: {
+  nodeId: string; found: StepResults; shown: ShownResult[]; stale: boolean; unchecked: boolean;
+}) {
+  const choice = useAtomValue(useMemo(() => resultChoiceAtom(nodeId), [nodeId]));
+  const [at, goTo] = useResultAt(shown, found.runId, choice);
+  const result = shown[at];
+  // Kept while the page is open, for pictures, tables and lines each, and not stored.
+  const [folds, setFolds] = useState<Partial<Record<ShownResult['kind'], boolean>>>({});
+  const collapsed = folds[result.kind] ?? foldedAtFirst(result, choice?.kind === 'text' && at === firstShown(shown, choice));
+
+  const frame = useRef<HTMLDivElement>(null);
+  const inSight = useNearSight(frame);
+  const reading = useResultRead(result.source);
+  const { read, want } = reading;
+  // A page the engine made is called after the file it was made from, which is in the page.
+  const wanted = inSight && !read && (!collapsed || isHeadPage(result.path)) && !(result.cloud && result.kind === 'image' && isTooLarge(result.cloud));
+  useEffect(() => (wanted ? want() : undefined), [wanted, want]);
+
+  const title = isHeadPage(result.path) ? read?.head?.title : undefined;
+  const name = title || fileName(result.path);
+  const open = () => result.open(title);
+  return (
+    <PreviewFrame
+      frameRef={frame} result={result} name={name} stale={stale} unchecked={unchecked} onOpen={open} alone={found.results.length === 1}
+      pager={shown.length > 1 && <ResultPager at={at} count={shown.length} onGo={goTo} />}
+      {...(!read?.nameOnly && { collapsed, onCollapse: (next: boolean) => setFolds({ ...folds, [result.kind]: next }) })}
+    >
+      {!collapsed && !read?.nameOnly && (result.kind === 'image'
+        ? <PictureOf key={result.key} result={result} name={name} inSight={inSight} reading={reading} onOpen={open} />
+        : <StartOf result={result} reading={reading} onOpen={open} />)}
     </PreviewFrame>
   );
 }
 
-function LocalPreview({ nodeId }: { nodeId: string }) {
-  const preview = useAtomValue(useMemo(
-    () => selectAtom(nodePreviewsAtom, previews => previews[nodeId], samePreview),
-    [nodeId],
-  ));
-  const stale = useAtomValue(useMemo(() => selectAtom(stalePreviewsAtom, nodes => nodes.has(nodeId)), [nodeId]));
-  const unchecked = useAtomValue(useMemo(() => selectAtom(uncheckedPreviewsAtom, nodes => nodes.has(nodeId)), [nodeId]));
-  if (!preview) return null;
-  return <NodePreviewBody preview={preview} stale={stale} unchecked={unchecked && !stale} />;
+function NodeResultFrame({ nodeId, found }: { nodeId: string; found: StepResults }) {
+  const { stale, unchecked } = useResultsAge(nodeId, found.place, found.runId);
+  const shown = useMemo(() => shownOnStep(found), [found]);
+  if (shown.length > 0) return <ShownResults nodeId={nodeId} found={found} shown={shown} stale={stale} unchecked={unchecked} />;
+  const page = pageOnStep(found);
+  if (!page) return null;
+  return (
+    <PreviewFrame result={page} name={fileName(page.path)} stale={stale} unchecked={unchecked} onOpen={page.open} alone={found.results.length === 1}>
+      <PageButton onOpen={page.open} />
+    </PreviewFrame>
+  );
 }
 
 function NodePreview({ nodeId }: { nodeId: string }) {
-  const cloud: CloudResults | null = useCloudResults(nodeId);
-  const pictures = useMemo(() => picturesOf(cloud), [cloud]);
-  return cloud && pictures.length
-    ? <CloudPictures nodeId={nodeId} runId={cloud.runId} pictures={pictures} />
-    : <LocalPreview nodeId={nodeId} />;
+  const found = useStepResults(nodeId);
+  return found && <NodeResultFrame nodeId={nodeId} found={found} />;
 }
 
 export default memo(NodePreview);

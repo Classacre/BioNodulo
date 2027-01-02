@@ -238,13 +238,9 @@ class StringTieNode(UnpacksTablesNode):
             if not required.issubset(fields):
                 raise RuntimeError("StringTie t_data.ctab is missing required transcript fields")
 
-    async def run(self, **kwargs: Any) -> tuple[str, ...]:
-        result = await super().run(**kwargs)
-        self.__class__._validate_outputs(
-            [Path(path) for path in result],
-            reference_abundance=kwargs.get("reference_abundance", False) is True,
-        )
-        return result
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        cls._validate_outputs(outputs, reference_abundance=inputs.get("reference_abundance", False) is True)
 
 
 __all__ = ["StringTieNode"]

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, only_runs_its_command
 
 from .adapter import output_dir as node_output_dir
 from .adapter import read_paths, validate_int
@@ -151,6 +151,7 @@ class TrimmomaticNode(CommandNode):
             f"MINLEN:{inputs.get('minlen', 36)}",
         ]
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         base_output_dir = kwargs.get("output_dir")
         context = kwargs.get("context")

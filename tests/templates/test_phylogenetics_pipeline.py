@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+
+from bionodulo.manager.example_data import EXAMPLE_DATA_MANIFEST
 from tests.support.templates import assert_graph, load_template, param_of
 
 NAME = "phylogenetics_pipeline"
@@ -31,6 +34,23 @@ OUTPUTS = {
 
 def test_the_pipeline_is_wired_and_reports_its_outputs() -> None:
     assert_graph(load_template(NAME), nodes=NODES, wiring=WIRING, outputs=OUTPUTS)
+
+
+def test_the_note_names_the_sequences_that_are_fetched() -> None:
+    """The organisms as NCBI names these records; the tree shows the accessions alone."""
+    organisms = {
+        "NR_024570.1": "Escherichia coli", "NR_027552.1": "Bacillus subtilis", "NR_118997.2": "Staphylococcus aureus",
+        "NR_026078.1": "Pseudomonas aeruginosa", "NR_074910.1": "Salmonella enterica",
+    }
+    workflow = load_template(NAME)
+    note = param_of(workflow, "note_phylogenetics_pipeline", "text")
+    accessions = param_of(workflow, "ncbi_efetch_001", "accessions")
+    assert accessions.split(",") == list(organisms)
+    assert re.findall(r"- (NR_\S+) (.+)", note) == list(organisms.items())
+    # The same records in the example data and in the other template that fetches them.
+    (example,) = [entry.url for entry in EXAMPLE_DATA_MANIFEST if entry.category == "phylogenetics"]
+    assert f"&id={accessions}&" in example
+    assert param_of(load_template("biopython_analysis_pipeline"), "ncbi_efetch_001", "accessions") == accessions
 
 
 def test_enough_sequences_are_fetched_for_a_supported_tree() -> None:

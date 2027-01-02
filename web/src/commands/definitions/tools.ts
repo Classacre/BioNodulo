@@ -1,4 +1,5 @@
 import { COMMAND_GROUPS, toggleCommandPalette } from '../../state/commandPalette';
+import { getMcpRuntime } from '../../mcp/runtime';
 import { notHostGuest } from '../context';
 import type { Command } from '../registry';
 
@@ -18,7 +19,8 @@ export const TOOL_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Tools,
     keywords: ['toggle AI assistant'],
     defaultBinding: 'Mod+Shift+A',
-    when: notHostGuest,
+    // In ChatGPT or Claude the conversation around the editor is the assistant.
+    when: ctx => notHostGuest(ctx) && !getMcpRuntime(),
     run: ctx => ctx.services.toggleAI(),
   },
   {

@@ -993,6 +993,11 @@ class NodeRegistry:
         logger.info("Loaded %d nodes from custom_nodes", len(staged))
         return len(staged)
 
+    def custom_node_ids(self) -> list[str]:
+        """The steps that were loaded from a custom-node folder."""
+        with self._lock:
+            return sorted(self._custom_node_sources)
+
     def _clear_custom_node_root(self, custom_root: str) -> None:
         """Remove nodes previously loaded from one custom node root."""
         node_ids = self._custom_node_roots.pop(custom_root, set())

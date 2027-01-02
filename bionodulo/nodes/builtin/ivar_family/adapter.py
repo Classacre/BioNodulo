@@ -7,6 +7,7 @@ from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.scripts import script_path
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
+from bionodulo.nodes.command_node import only_runs_its_command
 
 # What the steps of this library call the BAM file they make, whatever went into them:
 # a name that every sample gets.
@@ -61,6 +62,7 @@ class IVarConsensusNode(CommandNode):
     def _sample_name(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("sample_name") or "").strip() or _name_of(inputs.get("input_bam"))
 
+    @only_runs_its_command
     async def run(self, **kwargs: Any) -> Any:
         name = self._sample_name(kwargs)
         context = kwargs.get("context")

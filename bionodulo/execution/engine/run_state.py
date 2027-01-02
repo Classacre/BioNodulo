@@ -73,7 +73,9 @@ class RunState:
     *finished_steps* is set inside a subgraph, which may be tried again;
     *stored_before* is what a record begun in this state starts from.
     *folder_numbers* names the steps that do not work in the folder with their
-    own id, because a stored result leads to the files there. *typed* hides
+    own id, because a stored result leads to the files there. *folder_names*
+    gives a step's folder another name than the step's id, which an exported
+    pipeline does for ids its own language cannot hold. *typed* hides
     what a person typed as a credential in its errors and in the files the run writes about itself.
 
     *force* says that a person asked for new results. A body node runs in
@@ -127,6 +129,7 @@ class RunState:
     finished_steps: FinishedSteps | None = None
     stored_before: frozenset[Path] = frozenset()
     folder_numbers: dict[str, int] = field(default_factory=dict)
+    folder_names: dict[str, str] = field(default_factory=dict)
     hidden_keys: dict[str, str] = field(default_factory=dict)
     settled_keys: dict[str, str] | None = None
     stores_results: bool = True
@@ -143,7 +146,7 @@ class RunState:
 
     def folder_of(self, node_id: str) -> Path:
         """The folder *node_id* works in."""
-        return self.run_root / folder_name(node_id, self.folder_numbers.get(node_id, 1))
+        return self.run_root / folder_name(self.folder_names.get(node_id, node_id), self.folder_numbers.get(node_id, 1))
 
     def key_behind(self, edge: dict[str, Any]) -> str | None:
         """The key of what *edge* carries."""

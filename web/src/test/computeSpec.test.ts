@@ -6,17 +6,13 @@ import {
   specLabel,
   specGpuCount,
   clampGpuSpec,
-  capsForPlanName,
-  computeCapsForPlan,
-  sizeAllowed,
   specToRunBody,
-  recommendComputeSpec,
-  specFromRecommendation,
   GPU_BASE_RAM_GB,
   GPU_BASE_VCPU,
   OFFLINE_RATES,
   storedComputeSpec,
 } from '../utils/computeSpec';
+import { capsForPlanName, recommendComputeSpec, specFromRecommendation } from '../features/cloudRuns/computeSizing';
 
 describe('customComputeRate (mirror of server sell-rates)', () => {
   it('8 vCPU / 64 GB is RAM-bound', () => {
@@ -37,36 +33,14 @@ describe('specCreditsPerHour / specLabel', () => {
   });
 });
 
-describe('capsForPlanName (§33 preset-free)', () => {
-  it('free allows custom but caps at 4 vCPU / 16 GB', () => {
-    const caps = capsForPlanName('free');
-    expect(caps.allowsCustom).toBe(true);
-    expect(caps.maxVcpu).toBe(4);
-    expect(caps.maxRamGb).toBe(16);
+describe('capsForPlanName (while the website has not said the limits)', () => {
+  it('caps free, no plan and a name it does not know at 4 vCPU / 16 GB', () => {
+    for (const plan of ['free', null, 'made up']) expect(capsForPlanName(plan)).toEqual({ maxVcpu: 4, maxRamGb: 16 });
   });
-  it('paid plans are unlimited', () => {
-    const caps = capsForPlanName('professional');
-    expect(caps.allowsCustom).toBe(true);
-    expect(caps.maxRamGb).toBeGreaterThanOrEqual(4096);
-  });
-  it('null plan treated as free (still allows custom, capped)', () => {
-    expect(capsForPlanName(null).allowsCustom).toBe(true);
-    expect(capsForPlanName(null).maxVcpu).toBe(4);
-  });
-});
-
-describe('sizeAllowed', () => {
-  it('gates a size against the plan cap', () => {
-    const free = capsForPlanName('free');
-    expect(sizeAllowed(free, 2, 16)).toBe(true);
-    expect(sizeAllowed(free, 8, 64)).toBe(false);
-    expect(sizeAllowed(capsForPlanName('professional'), 32, 256)).toBe(true);
-  });
-});
-
-describe('computeCapsForPlan unlimited (paid)', () => {
-  it('treats 0 RAM as a high cap', () => {
-    expect(computeCapsForPlan('enterprise', 0).maxRamGb).toBeGreaterThanOrEqual(4096);
+  it('takes any size on a paid plan', () => {
+    for (const plan of ['starter', 'professional', 'team', 'enterprise']) {
+      expect(capsForPlanName(plan)).toEqual({ maxVcpu: 1024, maxRamGb: 4096 });
+    }
   });
 });
 
@@ -246,6 +220,24 @@ describe('specFromRecommendation', () => {
       capsForPlanName('professional'),
     );
     expect(spec).toEqual({ kind: 'gpu', vcpu: 8, ramGb: 32, gpuCount: 1 });
+  });
+});
+
+describe('specFromRecommendation with the machines of the website', () => {
+  const machine = (vcpu: number, ramGb: number) => ({ vcpu, ramGb, inPlan: true });
+  const MACHINES = [machine(2, 8), machine(2, 16), machine(4, 16), machine(4, 32), machine(6, 24)];
+  const need = (vcpu: number, ramGb: number, machines: typeof MACHINES | null = MACHINES) =>
+    specFromRecommendation({ vcpu, ramGb, gpuCount: 0, basis: 'x' }, { maxVcpu: 6, maxRamGb: 32 }, OFFLINE_RATES, machines);
+
+  it('takes the first one that covers the need, and the largest when none does', () => {
+    expect(need(2, 8)).toEqual({ kind: 'custom', vcpu: 2, ramGb: 8 });
+    expect(need(3, 12)).toEqual({ kind: 'custom', vcpu: 4, ramGb: 16 });
+    expect(need(2, 17)).toEqual({ kind: 'custom', vcpu: 4, ramGb: 32 });
+    expect(need(64, 256)).toEqual({ kind: 'custom', vcpu: 6, ramGb: 24 });
+  });
+  it('takes any size within the plan where the website names none', () => {
+    expect(need(3, 12, null)).toEqual({ kind: 'custom', vcpu: 3, ramGb: 12 });
+    expect(need(64, 256, [])).toEqual({ kind: 'custom', vcpu: 6, ramGb: 32 });
   });
 });
 

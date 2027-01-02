@@ -496,7 +496,9 @@ def resolve_single_path(workspace_dir: Path, path_str: str) -> str:
         # The workspace first, then the start folder (the repo root when the server starts from the repo).
         for place in (workspace_dir / text, Path(text)):
             try:
-                place = place.resolve()
+                # A link keeps its own name: a pipeline program hands a file on as a link to one of another name,
+                # and a step goes by the name and its ending, and by what lies beside it.
+                place = place.parent.resolve() / place.name if place.is_symlink() else place.resolve()
                 if place.exists():
                     return str(place)
             except OSError:

@@ -128,12 +128,10 @@ class ODGICommandNode(CommandNode):
         "planned artifact fails the node."
     )
 
-    async def run(self, **kwargs: Any) -> tuple[Any, ...] | dict[str, Any]:
-        result = await super().run(**kwargs)
-        if not isinstance(result, tuple):
-            return result
-        empty = [Path(str(path)) for path in result if Path(str(path)).stat().st_size == 0]
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        super().VERIFY_OUTPUTS(inputs, outputs)
+        empty = [path for path in outputs if path.stat().st_size == 0]
         if empty:
             names = ", ".join(str(path) for path in empty)
             raise RuntimeError(f"ODGI completed but produced empty output artifact(s): {names}")
-        return result

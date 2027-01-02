@@ -218,6 +218,23 @@ describe('the keyboard in a node body', () => {
     expect(field('Last')).toHaveFocus();
   });
 
+  it('goes on with Tab to what a run left on the step, and back from the first field to the header', () => {
+    const params = {};
+    render(<ReactFlowProvider><BioNodeActionsContext.Provider value={{} as BioNodeActions}>
+      <div className="bio-node">
+        <div className="bio-node-header"><button>eye</button></div>
+        <NodeWidgets nodeId="n" meta={form} params={params} linked={[]} layers={partitionParams(form, params, [], 'compact')} expanded={undefined} />
+        <div className="bio-node-results"><button>genes.tsv</button><button>Next result</button></div>
+      </div>
+    </BioNodeActionsContext.Provider></ReactFlowProvider>);
+    act(() => field('Last').focus());
+    fireEvent.keyDown(field('Last'), { key: 'Tab' });
+    expect(screen.getByText('genes.tsv')).toHaveFocus();
+    act(() => field('First').focus());
+    fireEvent.keyDown(field('First'), { key: 'Tab', shiftKey: true });
+    expect(screen.getByText('eye')).toHaveFocus();
+  });
+
   it('commits a typed value when Tab leaves its field', () => {
     const { setParam } = body();
     act(() => field('First').focus());

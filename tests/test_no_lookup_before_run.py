@@ -28,6 +28,8 @@ from bionodulo.ai.skills import _import_skills
 from bionodulo.ai.tools import _read_workspace_file
 from bionodulo.api.routes import previews, runtime_artifacts
 from bionodulo.api.schemas import PauseRequestResolveRequest
+from bionodulo.converter.portable import portable_pipeline
+from bionodulo.core.credentials import is_secret_key
 from bionodulo.core.paths import on_another_share, resolve_inside
 from bionodulo.workflow.cloud_files import _is_template_data
 
@@ -140,19 +142,14 @@ def _workflow(form: str) -> dict[str, Any]:
         "nodes": [
             reads("plain", form),
             reads("bound", "{{p}}"),
-            {"id": "input", "type": "fastq_input", "params": {"path": form, "file_path": form, "source": form}},
+            {"id": "input", "type": "input_fastq", "params": {"reads": [form]}},
             {"id": "campaign", "type": "campaign_config_builder", "params": {"targets": f"a\t{form}"}},
-            {"id": "loop", "type": "for_each_loop", "params": {"items": form}},
+            {"id": "loop", "type": "foreach", "params": {"items": form}},
             {"id": "command", "type": "generic_command", "params": {"command": f"cat '{form}'"}},
             {"id": "sub", "type": "subgraph", "params": {"workflow": inner}},
         ],
         "edges": [],
     }
-
-
-def _one_step(form: str) -> dict[str, Any]:
-    """A workflow every export format can write."""
-    return {"name": "foreign", "nodes": [{"id": "plain", "type": "fastqc", "params": {"reads": form}}], "edges": []}
 
 
 Door = Callable[[TestClient, str], Any]
@@ -171,8 +168,8 @@ def _saves(opened: bytes | None) -> Door:
     return lambda client, form: client.put("/api/workspace/file", data={"path": form + ".csv"}, files=files)
 
 
-def _exports(kind: str, workflow: Callable[[str], dict[str, Any]]) -> Door:
-    return _posts("/api/workflow/export", lambda form: {"workflow": workflow(form), "format": kind, "name": "x"})
+def _exports(kind: str) -> Door:
+    return _posts("/api/workflow/export", lambda form: {"workflow": _workflow(form), "format": kind, "name": "x"})
 
 
 def _pauses(**names: str) -> Door:
@@ -191,8 +188,10 @@ DOORS: dict[str, Door] = {
     ),
     "diagnose": _posts("/api/manager/diagnose", lambda form: {"workflow": _workflow(form)}),
     "resolve": _posts("/api/manager/resolve", lambda form: {"workflow": _workflow(form)}),
-    **{f"export {kind}": _exports(kind, _workflow) for kind in ("json", "csv", "bibtex", "ris")},
-    **{f"export {kind}": _exports(kind, _one_step) for kind in ("cwl", "snakemake", "nextflow", "galaxy")},
+    **{
+        f"export {kind}": _exports(kind)
+        for kind in ("json", "csv", "bibtex", "ris", "cwl", "snakemake", "nextflow", "galaxy")
+    },
     **{
         f"import {source}": _posts(
             "/api/workflow/import", lambda form, source=source: {"source": source, "file_path": form}  # type: ignore[misc]
@@ -234,6 +233,7 @@ def test_no_route_looks_at_a_place_on_a_server(door: str, backend: Backend, look
         lookups.clear()
         response = DOORS[door](backend.client, form)
         assert response.status_code != 429
+        assert response.status_code == 200 or not door.startswith("export"), response.text
         if lookups:
             found[form] = list(lookups)
 
@@ -256,13 +256,10 @@ def test_no_tool_of_the_assistant_looks_at_a_place_on_a_server(
     assert found == {}
 
 
-@on_windows
-def test_no_input_of_any_node_type_is_looked_up(
-    backend: Backend, lookups: list[str], builtin_registry: Any
-) -> None:
-    form = "templates/data///h.example/s/x.fastq"
+def _each_node_type(registry: Any, form: str) -> list[dict[str, Any]]:
+    """A step of each type with *form* in every setting that is no number."""
     nodes = []
-    for number, (node_type, info) in enumerate(builtin_registry.object_info().items()):
+    for number, (node_type, info) in enumerate(registry.object_info().items()):
         declared = info.get("input") or {}
         params = {
             name: form
@@ -273,10 +270,32 @@ def test_no_input_of_any_node_type_is_looked_up(
         }
         nodes.append({"id": f"n{number}", "type": node_type, "params": params, "position": [0, 0]})
     assert len(nodes) > 1000
+    return nodes
+
+
+@on_windows
+def test_no_input_of_any_node_type_is_looked_up(
+    backend: Backend, lookups: list[str], builtin_registry: Any
+) -> None:
+    nodes = _each_node_type(builtin_registry, "templates/data///h.example/s/x.fastq")
 
     response = backend.client.post("/api/workflow/validate", json={"workflow": {"nodes": nodes, "edges": []}})
 
     assert response.status_code == 200
+    assert lookups == []
+
+
+@on_windows
+def test_no_node_type_looks_at_a_place_on_a_server_for_an_export(lookups: list[str], builtin_registry: Any) -> None:
+    """The text is no single file, so it stays in the workflow and reaches the code of each step."""
+    nodes = _each_node_type(builtin_registry, r"\\h.example\s\{sample}.fastq")
+    for node in nodes:
+        # A text in the place of a password is left out everywhere, and one is no name of a package.
+        node["params"] = {
+            name: text for name, text in node["params"].items() if not is_secret_key(name) and not name.endswith("packages")
+        }
+
+    assert len(portable_pipeline({"nodes": nodes, "edges": []}, builtin_registry).steps) > 1000
     assert lookups == []
 
 

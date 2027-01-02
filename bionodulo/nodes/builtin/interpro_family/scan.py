@@ -148,6 +148,7 @@ class InterProScanNode(BaseNode):
     """Submit one protein sequence to EMBL-EBI InterProScan 5."""
 
     NODE_ID = "interpro_scan"
+    ONLINE_SERVICE = "EMBL-EBI"
     CACHE_VERSION = "5-onesequence"
     DISPLAY_NAME = "InterProScan"
     CATEGORY = "api"

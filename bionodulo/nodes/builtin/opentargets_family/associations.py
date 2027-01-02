@@ -246,6 +246,7 @@ class OpenTargetsNode(BaseNode):
     """Query source-pinned Open Targets association and evidence schema fields."""
 
     NODE_ID = "opentargets"
+    ONLINE_SERVICE = "Open Targets"
     DISPLAY_NAME = "Open Targets"
     CATEGORY = "databases"
     DESCRIPTION = "Query Open Targets Platform target-disease associations and optional pair evidence."

@@ -17,7 +17,7 @@ export default addSurfaceStrings({
       json: '{\n  "version": "2.0",\n  "nodes": [...],\n  "edges": [...]\n}',
       snakemake: 'rule example:\n    input: "reads.fastq"\n    output: "aligned.bam"\n    shell: "bwa mem ref {input} > {output}"',
       nextflow: 'process align {\n  input: path reads\n  output: path "*.bam"\n  script:\n  "bwa mem ref $reads > out.bam"\n}',
-      cwl: 'Paste a BioNodulo CWL JSON bundle or choose a .cwl-bundle.json file.',
+      cwl: 'Paste the workflow.cwl of a BioNodulo export, or choose that file from the unpacked ZIP.\nAn older .cwl-bundle.json opens too.',
       galaxy: '{\n  "a_galaxy_workflow": "true",\n  "steps": {...}\n}',
     },
     uploadHint: 'Paste workflow code above, or upload a file (PNGs with embedded workflow metadata are decoded automatically):',

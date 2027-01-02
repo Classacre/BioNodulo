@@ -4,7 +4,7 @@ Provides routes for:
 - Workflow versions of a shared workflow, for the people in its session: save,
   list, read, name, restore, delete, and a comparison of two (the editor
   compares by itself; a guest whose app is older asks here)
-- Audit logging (query, export CSV)
+- The audit log of a shared workflow, for the people in its session (query, export CSV)
 
 All endpoints require JWT authentication.
 """
@@ -94,6 +94,11 @@ def _is_host(request: Request, workflow_id: str, user_id: str) -> bool:
     return bool(app_state(request).permission_checker.can_share(workflow_id, user_id))
 
 
+def _session_shown(request: Request, workflow_id: str, user_id: str) -> str | None:
+    """The one session a person sees the versions and the log of; None for the host, who sees all."""
+    return None if _is_host(request, workflow_id, user_id) else session_of(request, workflow_id)
+
+
 def _version_of_session(request: Request, version_id: str, user_id: str, role: str) -> Any:
     """A version the caller may see, and the role it takes to do so.
 
@@ -148,7 +153,7 @@ async def create_version(
         action="version_save",
         target_type="workflow",
         target_id=workflow_id,
-        payload={"version_id": version.id, "version_name": version.name},
+        payload={"version_id": version.id, "version_name": version.name, "session": person["session_id"]},
     )
 
     return version.to_dict()
@@ -166,8 +171,7 @@ async def list_versions(
     user_id = token_payload.get("sub", "")
     require_workflow_role(request, workflow_id, user_id, "read")
 
-    of_session = None if _is_host(request, workflow_id, user_id) else session_of(request, workflow_id)
-    versions = store.list_versions(workflow_id, limit=limit, of_session=of_session)
+    versions = store.list_versions(workflow_id, limit=limit, of_session=_session_shown(request, workflow_id, user_id))
     return {"versions": [v.to_dict() for v in versions], "count": len(versions)}
 
 
@@ -215,7 +219,9 @@ async def restore_version(
         action="version_restore",
         target_type="workflow",
         target_id=version.workflow_id,
-        payload={"version_id": version_id, "version_name": version.name},
+        payload={
+            "version_id": version_id, "version_name": version.name, "session": session_of(request, version.workflow_id),
+        },
     )
 
     return {
@@ -305,7 +311,7 @@ async def delete_version(
         action="version_delete",
         target_type="workflow",
         target_id=version.workflow_id,
-        payload={"version_id": version_id},
+        payload={"version_id": version_id, "session": session_of(request, version.workflow_id)},
     )
 
 
@@ -329,13 +335,13 @@ async def query_audit(
     caller_id = token_payload.get("sub", "")
     require_workflow_role(request, workflow_id, caller_id, "read")
 
-    audit_logger = _get_audit_logger(request)
-    entries = await audit_logger.query(
-        workflow_id=workflow_id,
+    entries = await _get_audit_logger(request).query(
+        workflow_id,
         user_id=user_id,
         action=action,
         from_date=from_date,
         to_date=to_date,
+        of_session=_session_shown(request, workflow_id, caller_id),
         limit=limit,
     )
     return {"entries": [e.to_dict() for e in entries], "count": len(entries)}
@@ -351,8 +357,9 @@ async def export_audit_csv(
     caller_id = token_payload.get("sub", "")
     require_workflow_role(request, workflow_id, caller_id, "read")
 
-    audit_logger = _get_audit_logger(request)
-    csv_data = await audit_logger.export_csv(workflow_id=workflow_id)
+    csv_data = await _get_audit_logger(request).export_csv(
+        workflow_id, of_session=_session_shown(request, workflow_id, caller_id),
+    )
     return PlainTextResponse(
         content=csv_data,
         media_type="text/csv",

@@ -15,7 +15,7 @@ from bionodulo.api.deps import State
 from bionodulo.api.routes.workspace import reject_sensitive_workspace_path, safe_workspace_path
 from bionodulo.api.schemas import ImportWorkflowRequest, ValidationRequest, WorkflowExportRequest
 from bionodulo.contract.preflight import CloudRunValues, PreflightReport
-from bionodulo.workflow.export import export_workflow
+from bionodulo.workflow.export import PIPELINE_FORMATS, export_pipeline, export_workflow
 from bionodulo.workflow.validation import preflight_facts, validate_selection
 
 logger = logging.getLogger(__name__)
@@ -125,20 +125,14 @@ def _validate_with_readiness(
 async def workflow_export(state: State, body: WorkflowExportRequest) -> Any:
     """Export a workflow to various formats (snakemake, nextflow, cwl, galaxy, ris, bibtex, csv)."""
     try:
-        content = await asyncio.to_thread(
-            export_workflow,
-            workflow=body.workflow,
-            fmt=body.format,
-            name=body.name,
-            registry=state.registry,
-        )
-        extensions = {
-            "snakemake": ".smk", "nextflow": ".nf", "cwl": ".cwl-bundle.json",
-            "galaxy": ".ga", "ris": ".ris", "bibtex": ".bib",
-            "csv": ".csv", "json": ".json",
-        }
-        return {"format": body.format, "content": content,
-                "filename": f"{body.name}{extensions.get(body.format, '.' + body.format)}"}
+        if body.format in PIPELINE_FORMATS:
+            files = await asyncio.to_thread(export_pipeline, body.workflow, body.format, state.registry)
+            # The file to start comes first; an older editor shows and saves only that one.
+            return {"format": body.format, "content": next(iter(files.values())), "files": files,
+                    "filename": f"{body.name}-{body.format}.zip"}
+        content = await asyncio.to_thread(export_workflow, body.workflow, body.format, state.registry)
+        extensions = {"ris": ".ris", "bibtex": ".bib", "csv": ".csv", "json": ".json"}
+        return {"format": body.format, "content": content, "filename": f"{body.name}{extensions[body.format]}"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -183,8 +177,9 @@ async def workflow_import(state: State, body: ImportWorkflowRequest) -> dict[str
             else:
                 try:
                     document = json.loads(content)
-                except json.JSONDecodeError as exc:
-                    raise ValueError("CWL content must be a JSON workflow or exported file bundle") from exc
+                except json.JSONDecodeError:
+                    # The workflow.cwl of an export is YAML. The importer says it when this is another YAML file.
+                    document = {}
                 if not isinstance(document, dict):
                     raise ValueError("CWL content must be a JSON object")
                 if "workflow.cwl" in document:
@@ -200,12 +195,13 @@ async def workflow_import(state: State, body: ImportWorkflowRequest) -> dict[str
                         for name, value in document.items():
                             destination = bundle_root / name
                             destination.parent.mkdir(parents=True, exist_ok=True)
-                            destination.write_text(value, encoding="utf-8")
+                            destination.write_text(value, encoding="utf-8", newline="")
                         workflow = await asyncio.to_thread(cwl_import, bundle_root / "workflow.cwl")
                 else:
                     with tempfile.TemporaryDirectory(prefix="bionodulo-cwl-import-") as temp_dir:
                         tmp_path = Path(temp_dir) / "workflow.cwl"
-                        tmp_path.write_text(content, encoding="utf-8")
+                        # Windows would make two line ends of the one in a file that Git wrote there.
+                        tmp_path.write_text(content, encoding="utf-8", newline="")
                         workflow = await asyncio.to_thread(cwl_import, tmp_path)
         elif source == "galaxy":
             from bionodulo.converter.galaxy_converter import import_from_galaxy as galaxy_import
