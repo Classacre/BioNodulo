@@ -548,7 +548,11 @@ def auto_scale_threads(params: dict[str, Any], passes: int = 1, node_class: Any 
         return params
 
     if current >= cap:
-        return params  # already using enough
+        # Already using enough. Written as text it is the same number: a step
+        # that takes whole numbers only would refuse the text.
+        if isinstance(params["threads"], str):
+            params["threads"] = current
+        return params
 
     # Scale up to the cap
     params["threads"] = cap
